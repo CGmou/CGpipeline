@@ -187,7 +187,7 @@ class WorkspaceView(QWidget):
 
         row = QHBoxLayout()
         configured = self.auth.dcc_paths or {}
-        for dcc in ("Blender", "Maya"):
+        for dcc in ("Blender", "Maya", "Houdini"):
             btn = QPushButton(dcc)
             if not configured.get(dcc):
                 btn.setEnabled(False)

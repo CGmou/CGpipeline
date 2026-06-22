@@ -74,6 +74,31 @@ def get_live_maya_session():
     except Exception:
         return None
 
+def get_live_houdini_session():
+    """Return the heartbeat dict for a running CGPipeline-enabled Houdini, or None.
+    The Houdini integration rewrites houdini_session.json every ~1s (off the UI event
+    loop) with its pid + timestamp + command_file, so the dashboard can route a task
+    into the live Houdini instead of launching a new instance. Mirrors
+    get_live_maya_session()."""
+    session_file = os.path.join(
+        os.path.expanduser("~"), "Documents", "cgpipeline_system", "houdini_session.json"
+    )
+    if not os.path.exists(session_file):
+        return None
+    try:
+        import json
+        import time
+        with open(session_file, "r") as f:
+            data = json.load(f)
+        pid = data.get("pid")
+        ts = data.get("ts", 0)
+        if not pid or (time.time() - ts) > 60:
+            return None
+        return data if _pid_alive(pid) else None
+    except Exception:
+        return None
+
+
 def resolve_executable_path(dcc_name, path):
     """
     On macOS, if the path is a .app bundle, resolve to the internal executable.
@@ -266,7 +291,82 @@ def launch_dcc(dcc_name, exe_path, task_obj, registry_path):
             subprocess.Popen(cmd, env=env, shell=use_shell)
             return True, None
 
-        # 3. Handle Generic/Other DCCs
+        # 3. Handle Houdini
+        if dcc_name == "Houdini":
+            # Put our package folder on HOUDINI_PATH so Houdini finds scripts/123.py +
+            # 456.py, python_panels/cgpipeline.pypanel and toolbar/cgpipeline.shelf; "&"
+            # keeps Houdini's default search path. PYTHONPATH lets those startup scripts
+            # import cgpipeline_houdini.
+            houdini_scripts = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "dcc", "houdini")
+            path_sep = ";" if platform.system() == "Windows" else ":"
+            existing_hpath = env.get("HOUDINI_PATH", "").strip()
+            if existing_hpath:
+                env["HOUDINI_PATH"] = houdini_scripts + path_sep + existing_hpath
+                if "&" not in existing_hpath:
+                    env["HOUDINI_PATH"] += path_sep + "&"
+            else:
+                env["HOUDINI_PATH"] = houdini_scripts + path_sep + "&"
+            env["PYTHONPATH"] = houdini_scripts + path_sep + env.get("PYTHONPATH", "")
+
+            if latest_file:
+                target_file = os.path.join(task_folder, latest_file)
+            else:
+                # New tasks default to .hipnc — it opens under any license tier, whereas a
+                # .hip can't be opened by a non-commercial Houdini.
+                v001_name = build_work_filename(
+                    task_obj.get("name", "entity"),
+                    task_obj.get("sub_category", ""),
+                    task_obj.get("type", ""),
+                    1,
+                    ".hipnc"
+                )
+                target_file = os.path.normpath(os.path.join(task_folder, v001_name))
+                os.makedirs(task_folder, exist_ok=True)
+                # Don't pre-create an empty .hipnc — Houdini can't open a zero-byte file.
+                # The bootstrap saves a new empty scene to this path instead.
+                env["CGP_NEW_FILE_TARGET"] = target_file
+
+            # SAME-SESSION: route the task into a live CGPipeline Houdini via its command
+            # file instead of launching a new instance. Trust the live heartbeat's
+            # command_file over any env var (see the Maya branch for rationale).
+            is_from_dcc = os.environ.get("CGP_IN_DCC") == "Houdini"
+            session = get_live_houdini_session()
+            if session or is_from_dcc:
+                import json
+                command_file = session.get("command_file") if session else None
+                if not command_file:
+                    command_file = os.environ.get("CGP_COMMAND_FILE")
+                if not command_file:
+                    command_file = os.path.join(
+                        os.path.expanduser("~"), "Documents", "cgpipeline_system",
+                        "houdini_command.json"
+                    )
+                cmd_data = {
+                    "action": "open_task",
+                    "filepath": target_file,
+                    "task_id": str(task_obj.get("id", "")),
+                    "entity_name": str(task_obj.get("name", "")),
+                    "task_type": str(task_obj.get("type", "")),
+                    "category": str(task_obj.get("category", "")),
+                    "registry_path": str(registry_path),
+                }
+                try:
+                    os.makedirs(os.path.dirname(command_file), exist_ok=True)
+                    with open(command_file, "w") as f:
+                        json.dump(cmd_data, f)
+                    return True, None
+                except Exception as e:
+                    print(f"CGPipeline Error: Failed to write Houdini command file: {e}")
+
+            # LAUNCH NEW HOUDINI
+            cmd = [exe_path]
+            if latest_file:
+                cmd.append(target_file)
+            subprocess.Popen(cmd, env=env, shell=use_shell)
+            return True, None
+
+        # 4. Handle Generic/Other DCCs
         else:
             if latest_file:
                 full_latest_path = os.path.join(task_folder, latest_file)
