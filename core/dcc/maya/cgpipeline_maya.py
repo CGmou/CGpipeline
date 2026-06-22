@@ -70,6 +70,7 @@ class PipelineState:
     include_materials = True
     publish_whole_scene = False    # export everything; ignore the selection list
     update_master = True           # also refresh the *_master file on save / publish
+    publish_use_render_thumb = False   # publish thumbnail from latest render vs playblast
     publish_notes = ""       # comment sent to Kitsu on "Publish to Kitsu"
     publish_status = "NO CHANGE"   # status applied when publishing (no manual button)
 
@@ -88,7 +89,9 @@ class PipelineState:
     render_res_w = 1920
     render_res_h = 1080
     render_layer = ""
-    render_format = "exr"
+    render_format = "png"
+    render_autothread = True    # use all CPU cores
+    render_threads = 8          # used when autothread is off
 
     # Assembly
     lookdev_items = []      # [{name, path, asset_name}]
@@ -855,8 +858,9 @@ def op_publish(to_kitsu=False):
     new_status = STATE.publish_status
     status_changed = _set_task_status(new_status)
 
-    # Always snapshot a thumbnail on publish and set it on the task.
-    thumb, tmsg = capture_task_thumbnail()
+    # Snapshot a thumbnail on publish — playblast by default, or the latest render when
+    # "Render as Thumbnail" is ticked.
+    thumb, tmsg = capture_task_thumbnail(prefer_render=STATE.publish_use_render_thumb)
     print(f"CGPipeline: Auto thumbnail: {tmsg}")
 
     status_line = f"\nStatus → {new_status}" if status_changed else ""
@@ -895,10 +899,53 @@ def _thumbnail_panel():
     return panels[0] if panels else None
 
 
-def capture_task_thumbnail():
-    """Playblast the active viewport to <project>/.thumbnails/<entity>.png and set it as
-    the thumbnail for every task of the current entity in the registry (so the dashboard
-    card picks it up). Returns (path_or_None, message)."""
+# Displayable render formats Qt can load for a thumbnail (EXR is skipped).
+_THUMBABLE_RENDER_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".tga", ".bmp")
+
+
+def _latest_render_image():
+    """Newest displayable rendered frame under the entity's Render folder, or None.
+    Used so a published thumbnail reflects the actual render when one exists."""
+    root = _entity_root()
+    if not root:
+        return None
+    render_root = os.path.join(root, "Render")
+    if not os.path.isdir(render_root):
+        return None
+    best, best_mtime = None, -1.0
+    for dirpath, _dirs, files in os.walk(render_root):
+        for f in files:
+            if f.lower().endswith(_THUMBABLE_RENDER_EXTS):
+                full = os.path.join(dirpath, f)
+                try:
+                    m = os.path.getmtime(full)
+                except Exception:
+                    m = 0.0
+                if m > best_mtime:
+                    best, best_mtime = full, m
+    return best
+
+
+def _write_thumb_to_registry(path):
+    """Set `path` as the thumbnail for every task of the current entity. Returns an error
+    message, or "" on success."""
+    try:
+        with open(STATE.reg_path, "r") as f:
+            data = json.load(f)
+        for tk in data.get("tasks", []):
+            if tk.get("name") == STATE.entity:
+                tk["thumbnail"] = path
+        with open(STATE.reg_path, "w") as f:
+            json.dump(data, f, indent=4)
+        return ""
+    except Exception as e:
+        return str(e)
+
+
+def capture_task_thumbnail(prefer_render=False):
+    """Set the entity's thumbnail. When `prefer_render` is True and a rendered frame
+    exists, use the latest render; otherwise playblast the active viewport. Writes to
+    <project>/.thumbnails/<entity>.png and updates the registry. Returns (path, message)."""
     if not STATE.reg_path or not os.path.exists(STATE.reg_path) or not STATE.entity:
         return None, "No task context — open the task via the dashboard, or save inside a CGPipeline project."
     project_root = os.path.dirname(STATE.reg_path)
@@ -909,6 +956,19 @@ def capture_task_thumbnail():
         return None, f"Could not create thumbnails folder: {e}"
     clean = str(STATE.entity).replace(" ", "_")
     final_path = os.path.normpath(os.path.join(thumbs_dir, f"{clean}.png"))
+
+    # Use the latest render only when asked (the Render button, or the publish option).
+    if prefer_render:
+        render_img = _latest_render_image()
+        if render_img:
+            try:
+                shutil.copy2(render_img, final_path)
+                err = _write_thumb_to_registry(final_path)
+                print(f"CGPipeline: Thumbnail from render → {render_img}")
+                return final_path, ("Thumbnail set from latest render."
+                                     if not err else f"Thumbnail set from render, registry update failed: {err}")
+            except Exception as ex:
+                print(f"CGPipeline: Could not use render as thumbnail ({ex}); playblasting instead.")
 
     panel = _thumbnail_panel()
     if not panel:
@@ -922,9 +982,15 @@ def capture_task_thumbnail():
         cmds.select(clear=True)
     except Exception:
         pass
+    # Draw the viewport before grabbing it; an offscreen playblast on Windows VP2 often
+    # returns a flat grey frame, so capture the on-screen panel instead.
+    try:
+        cmds.refresh(force=True)
+    except Exception:
+        pass
     kwargs = dict(
         completeFilename=final_path, format="image", compression="png",
-        frame=[cur], viewer=False, offScreen=True, showOrnaments=False,
+        frame=[cur], viewer=False, offScreen=False, showOrnaments=False,
         percent=100, quality=100, widthHeight=[640, 360], forceOverwrite=True,
     )
     try:
@@ -955,17 +1021,9 @@ def capture_task_thumbnail():
             return None, "Playblast produced no image."
 
     # Update the registry so the dashboard card picks it up (all tasks of this entity).
-    try:
-        with open(STATE.reg_path, "r") as f:
-            data = json.load(f)
-        for tk in data.get("tasks", []):
-            if tk.get("name") == STATE.entity:
-                tk["thumbnail"] = final_path
-        with open(STATE.reg_path, "w") as f:
-            json.dump(data, f, indent=4)
-    except Exception as e:
-        return final_path, f"Thumbnail saved but registry update failed: {e}"
-
+    err = _write_thumb_to_registry(final_path)
+    if err:
+        return final_path, f"Thumbnail saved but registry update failed: {err}"
     print(f"CGPipeline: Thumbnail updated → {final_path}")
     return final_path, "Thumbnail updated."
 
@@ -1308,14 +1366,15 @@ def _current_work_version():
 
 
 def _render_output_dir():
-    """<entity_root>/Render/<entity>_<abbr>_v###  — renders are versioned per work file."""
+    """<entity_root>/Render/<entity>_<abbr>/v###  — the version is its own folder so
+    renders are easy to browse per version."""
     root = _entity_root()
     if not root:
         return None
     abbr = TASK_ABBR.get(STATE.task_type, "task")
     ver = _current_work_version()
-    name = f"{STATE.entity or 'render'}_{abbr}_v{ver:03d}"
-    return os.path.normpath(os.path.join(root, "Render", name))
+    base = f"{STATE.entity or 'render'}_{abbr}"
+    return os.path.normpath(os.path.join(root, "Render", base, f"v{ver:03d}"))
 
 
 def _resolve_render_range():
@@ -1370,9 +1429,53 @@ def _set_image_format(ext):
             pass
 
 
+def _ensure_alpha_for_png():
+    """For PNG output, write the alpha channel — i.e. don't skip alpha. On Arnold this is
+    defaultArnoldDriver.pngSkipAlpha (0 = keep alpha); for the Maya renderers it's the
+    renderable camera's .mask attribute. No-op for non-PNG formats."""
+    if (STATE.render_format or "").lower() != "png":
+        return
+    # Arnold PNG driver.
+    if cmds.objExists("defaultArnoldDriver"):
+        try:
+            cmds.setAttr("defaultArnoldDriver.pngSkipAlpha", 0)
+        except Exception as ex:
+            print(f"CGPipeline: Could not set pngSkipAlpha: {ex}")
+    # Maya Software/Hardware: the camera Mask channel.
+    cam = STATE.render_camera
+    shapes = []
+    if cam and cmds.objExists(cam):
+        if cmds.nodeType(cam) == "camera":
+            shapes = [cam]
+        else:
+            shapes = cmds.listRelatives(cam, shapes=True, type="camera", fullPath=True) or []
+    if not shapes:
+        shapes = cmds.ls(type="camera", long=True) or []
+    for sh in shapes:
+        try:
+            cmds.setAttr(sh + ".mask", 1)
+        except Exception:
+            pass
+
+
+def _set_render_threads():
+    """Apply the thread settings to Arnold (the common renderer with a persistent thread
+    attr). Auto-thread uses all cores; otherwise the explicit count is used."""
+    if not cmds.objExists("defaultArnoldRenderOptions"):
+        return
+    try:
+        if STATE.render_autothread:
+            cmds.setAttr("defaultArnoldRenderOptions.threads_autodetect", 1)
+        else:
+            cmds.setAttr("defaultArnoldRenderOptions.threads_autodetect", 0)
+            cmds.setAttr("defaultArnoldRenderOptions.threads", int(STATE.render_threads))
+    except Exception as ex:
+        print(f"CGPipeline: Could not set render threads: {ex}")
+
+
 def _apply_render_settings():
     """Push the Render-tab settings onto the render globals and point the output at
-    <entity_root>/Render/<task>_v###. Returns (render_dir, start, end)."""
+    <entity_root>/Render/<task>/v###. Returns (render_dir, start, end)."""
     s, e = _resolve_render_range()
     # Resolution
     try:
@@ -1404,7 +1507,10 @@ def _apply_render_settings():
         pass
     if STATE.render_camera:
         _set_renderable_camera(STATE.render_camera)
+    _set_renderable_layer(STATE.render_layer)
     _set_image_format(STATE.render_format)
+    _ensure_alpha_for_png()
+    _set_render_threads()
     # Output directory → the versioned Render folder. Set as the session 'images' rule
     # (not persisted) so a Maya-UI render lands there too; the batch render also gets it
     # explicitly via -rd.
@@ -1418,24 +1524,22 @@ def _apply_render_settings():
     return rdir, s, e
 
 
-def _layer_for_cmd(layer):
-    """Translate the UI layer name to what the Render command expects."""
-    return "defaultRenderLayer" if layer in ("", "masterLayer", "defaultRenderLayer") else layer
-
-
-def _find_render_exe():
-    """The standalone Render(.exe) that ships next to maya(.exe)."""
-    name = "Render.exe" if os.name == "nt" else "Render"
-    cand = os.path.join(os.path.dirname(sys.executable), name)
-    if os.path.exists(cand):
-        return cand
-    return shutil.which("Render")
+def _set_renderable_layer(layer):
+    """Make `layer` the only renderable render layer (so the batch render writes just it).
+    'masterLayer'/'' maps to defaultRenderLayer."""
+    target = "defaultRenderLayer" if layer in ("", "masterLayer", "defaultRenderLayer") else layer
+    for rl in (cmds.ls(type="renderLayer") or []):
+        try:
+            cmds.setAttr(rl + ".renderable", 1 if rl == target else 0)
+        except Exception:
+            pass
 
 
 def op_render():
-    """Apply the Render-tab settings, save the scene, and launch a standalone batch
-    render into <entity_root>/Render/<task>_v###. Uses the scene's own renderer (-r file)
-    with the tab's frame range / camera / layer / resolution as overrides."""
+    """Apply the Render-tab settings, save the scene, and render the frame range to disk
+    (in-session renderSequence — it blocks until done so we can set the result as the
+    thumbnail). Output goes to <entity_root>/Render/<task>/v###. After it finishes the
+    latest rendered frame becomes the task thumbnail."""
     rdir, s, e = _apply_render_settings()
     fp = cmds.file(q=True, sceneName=True)
     if not fp:
@@ -1446,37 +1550,28 @@ def op_render():
     except Exception as ex:
         print(f"CGPipeline: Could not save before render: {ex}")
 
-    render_exe = _find_render_exe()
-    if not render_exe:
-        cmds.confirmDialog(
-            title="Render",
-            message=("Render settings applied and output set to:\n"
-                     f"{rdir}\n\nThe standalone Render executable wasn't found, so start a "
-                     "Batch Render from Maya (Render menu) to write the frames."))
-        return
-
-    cmd = [render_exe, "-r", "file", "-s", str(s), "-e", str(e)]
-    cmd += ["-rl", _layer_for_cmd(STATE.render_layer)]
-    if STATE.render_camera and cmds.objExists(STATE.render_camera):
-        cmd += ["-cam", STATE.render_camera]
-    cmd += ["-x", str(int(STATE.render_res_w)), "-y", str(int(STATE.render_res_h))]
-    if rdir:
-        cmd += ["-rd", rdir]
-    cmd += ["-im", "<RenderLayer>/<RenderLayer>"]
-    if STATE.reg_path:
-        cmd += ["-proj", os.path.dirname(STATE.reg_path)]
-    cmd += [fp]
+    print(f"CGPipeline: Rendering frames {s}-{e}, layer "
+          f"'{STATE.render_layer or 'masterLayer'}', {STATE.render_res_w}x{STATE.render_res_h}, "
+          f".{STATE.render_format} → {rdir} (please wait)…")
     try:
-        creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        subprocess.Popen(cmd, creationflags=creationflags)
-        print("CGPipeline: Batch render launched: " + " ".join(cmd))
-        cmds.confirmDialog(
-            title="Render",
-            message=(f"Batch render started → {rdir}\n\n"
-                     f"Frames {s}-{e}, layer '{STATE.render_layer or 'masterLayer'}', "
-                     f"{STATE.render_res_w}x{STATE.render_res_h}, .{STATE.render_format}."))
-    except Exception as e2:
-        cmds.warning(f"CGPipeline: Could not launch batch render: {e2}")
+        mel.eval("renderSequence")
+    except Exception as ex:
+        # Fall back to Maya's background Batch Render if renderSequence isn't available.
+        print(f"CGPipeline: renderSequence failed ({ex}); trying Batch Render.")
+        try:
+            mel.eval('mayaBatchRenderProcedure(0, "", "", "", "")')
+        except Exception as ex2:
+            cmds.warning(f"CGPipeline: Render failed: {ex2}")
+            return
+
+    # The render is the thumbnail (only on Render — publish handles its own thumbnail).
+    try:
+        _, tmsg = capture_task_thumbnail(prefer_render=True)
+        print(f"CGPipeline: Render thumbnail: {tmsg}")
+    except Exception as ex:
+        print(f"CGPipeline: Could not set render thumbnail: {ex}")
+
+    cmds.confirmDialog(title="Render", message="Rendering... Wait... Done!")
 
 
 def _scene_cameras():
@@ -2214,6 +2309,14 @@ class CGPipelinePanel(QtWidgets.QWidget):
             "Turn off to keep an existing master while you work on a different version.")
         self.master_chk.toggled.connect(lambda c: setattr(STATE, "update_master", c))
         opts.addWidget(self.master_chk)
+        self.render_thumb_chk = QtWidgets.QCheckBox("Render as Thumbnail")
+        self.render_thumb_chk.setChecked(STATE.publish_use_render_thumb)
+        self.render_thumb_chk.setToolTip(
+            "Use the latest rendered frame as the publish thumbnail instead of a viewport "
+            "snapshot.")
+        self.render_thumb_chk.toggled.connect(
+            lambda c: setattr(STATE, "publish_use_render_thumb", c))
+        opts.addWidget(self.render_thumb_chk)
         opts.addStretch()
         v.addLayout(opts)
 
@@ -2435,11 +2538,34 @@ class CGPipelinePanel(QtWidgets.QWidget):
         # Format.
         grid.addWidget(QtWidgets.QLabel("Format:"), r, 0)
         self.render_format_combo = QtWidgets.QComboBox()
-        self.render_format_combo.addItems(["exr", "png", "tif", "jpg", "tga"])
+        self.render_format_combo.addItems(["png", "exr", "tif", "jpg", "tga"])
         self.render_format_combo.setCurrentText(STATE.render_format)
         self.render_format_combo.currentTextChanged.connect(
             lambda t: setattr(STATE, "render_format", t))
         grid.addWidget(self.render_format_combo, r, 1)
+        r += 1
+
+        # Threads — Auto uses all cores, otherwise the typed count (Arnold).
+        grid.addWidget(QtWidgets.QLabel("Threads:"), r, 0)
+        trow = QtWidgets.QHBoxLayout()
+        trow.setContentsMargins(0, 0, 0, 0)
+        self.render_autothread_chk = QtWidgets.QCheckBox("Auto")
+        self.render_autothread_chk.setChecked(STATE.render_autothread)
+        self.render_autothread_chk.setToolTip("Use all available CPU cores.")
+        self.render_threads_spin = QtWidgets.QSpinBox()
+        self.render_threads_spin.setRange(-256, 256)   # Arnold: negative = all cores minus N
+        self.render_threads_spin.setValue(STATE.render_threads)
+        self.render_threads_spin.setToolTip(
+            "Thread count. Negative values mean all cores minus N (Arnold).")
+        self.render_threads_spin.valueChanged.connect(
+            lambda x: setattr(STATE, "render_threads", x))
+        self.render_autothread_chk.toggled.connect(self._on_autothread_changed)
+        trow.addWidget(self.render_autothread_chk)
+        trow.addWidget(self.render_threads_spin)
+        trow.addStretch()
+        twrap = QtWidgets.QWidget()
+        twrap.setLayout(trow)
+        grid.addWidget(twrap, r, 1)
         r += 1
 
         v.addLayout(grid)
@@ -2449,11 +2575,6 @@ class CGPipelinePanel(QtWidgets.QWidget):
         hdr.addWidget(self._btn("Refresh", self._refresh_render_lists))
         v.addLayout(hdr)
 
-        self.render_out_label = QtWidgets.QLabel("")
-        self.render_out_label.setWordWrap(True)
-        self.render_out_label.setStyleSheet("color: #888888; font-size: 11px;")
-        v.addWidget(self.render_out_label)
-
         v.addStretch()
         render_btn = self._btn("RENDER", op_render)
         render_btn.setStyleSheet(
@@ -2462,7 +2583,13 @@ class CGPipelinePanel(QtWidgets.QWidget):
 
         self._refresh_render_lists()
         self._on_render_range_changed(STATE.render_range_mode)
+        self._on_autothread_changed(STATE.render_autothread)
         return self._wrap_scroll(w)
+
+    def _on_autothread_changed(self, checked):
+        STATE.render_autothread = checked
+        # The explicit thread count only applies when Auto is off.
+        self.render_threads_spin.setEnabled(not checked)
 
     def _on_render_range_changed(self, mode):
         STATE.render_range_mode = mode
@@ -2509,9 +2636,6 @@ class CGPipelinePanel(QtWidgets.QWidget):
             self.render_start_spin.setValue(rng[0])
             self.render_end_spin.setValue(rng[1])
             STATE.render_start, STATE.render_end = rng
-
-        out = _render_output_dir()
-        self.render_out_label.setText(f"Output: {out}" if out else "Output: (no task context)")
 
     def _clear_cache_checks(self):
         """Untick every cache in the Assign-Lookdev list."""
