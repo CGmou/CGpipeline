@@ -1,7 +1,7 @@
-"""Kitsu (CGWire) integration for CGPipeline.
+"""Kitsu (CGWire) integration for MuffinPipeline.
 
 Wraps the official `gazu` client. Lets the user connect to a Kitsu server and
-import its projects (assets, shots, and their tasks) into CGPipeline's local
+import its projects (assets, shots, and their tasks) into MuffinPipeline's local
 project/registry structure.
 
 `gazu` is imported lazily so the app still runs if it isn't installed; call
@@ -13,7 +13,7 @@ import os
 from .registry import TaskRegistry
 
 
-# Kitsu asset type name (lowercased) -> CGPipeline asset sub-category.
+# Kitsu asset type name (lowercased) -> MuffinPipeline asset sub-category.
 ASSET_TYPE_MAP = {
     "character": "Char", "characters": "Char", "char": "Char",
     "prop": "Props", "props": "Props",
@@ -22,7 +22,7 @@ ASSET_TYPE_MAP = {
     "vehicle": "Vehicles", "vehicles": "Vehicles",
 }
 
-# Kitsu task type name (lowercased) -> CGPipeline task type.
+# Kitsu task type name (lowercased) -> MuffinPipeline task type.
 TASK_TYPE_MAP = {
     "modeling": "Model", "model": "Model", "modelling": "Model",
     "texture": "Texture", "texturing": "Texture", "textures": "Texture",
@@ -42,7 +42,7 @@ TASK_TYPE_MAP = {
     "assembly": "Assembly",
 }
 
-# Reverse maps for uploading CGPipeline -> Kitsu.
+# Reverse maps for uploading MuffinPipeline -> Kitsu.
 SUBCAT_TO_KITSU_ASSET_TYPE = {
     "Char": "Character", "Props": "Prop", "Sets": "Environment", "Vehicles": "Vehicle",
 }
@@ -53,8 +53,8 @@ CGP_TO_KITSU_TASK_TYPE = {
     "Assembly": "Assembly", "Setdress": "Set Dressing",
 }
 
-# Kitsu task status name/short-name (lowercased) -> CGPipeline status.
-# CGPipeline now uses the same Kitsu-aligned vocabulary, so this is mostly 1:1.
+# Kitsu task status name/short-name (lowercased) -> MuffinPipeline status.
+# MuffinPipeline now uses the same Kitsu-aligned vocabulary, so this is mostly 1:1.
 STATUS_MAP = {
     "todo": "Todo", "ready to start": "Todo", "ready": "Todo",
     "wip": "Work In Progress", "work in progress": "Work In Progress", "in progress": "Work In Progress",
@@ -91,6 +91,15 @@ def _normalize_host(host):
     if not host.endswith("/api"):
         host = host + "/api"
     return host
+
+
+def kitsu_role_to_pipeline(kitsu_role):
+    """Kitsu role -> MuffinPipeline role (admin / supervisor / artist)."""
+    if kitsu_role in ("admin", "manager"):
+        return "admin"
+    if kitsu_role == "supervisor":
+        return "supervisor"
+    return "artist"
 
 
 class KitsuManager:
@@ -149,8 +158,8 @@ class KitsuManager:
         return True, f"Connected to {api_host} as {self.user_name}"
 
     def pipeline_role(self):
-        """Map the Kitsu role to a CGPipeline role."""
-        return "admin" if self.user_role in ("admin", "manager") else "artist"
+        """Map the Kitsu role to a MuffinPipeline role."""
+        return kitsu_role_to_pipeline(self.user_role)
 
     def all_project_ids(self):
         """Set of all Kitsu project ids (open + closed), or None on error.
@@ -160,6 +169,30 @@ class KitsuManager:
             return {p.get("id") for p in gazu.project.all_projects()}
         except Exception:
             return None
+
+    def delete_project(self, kitsu_id):
+        """Delete a project on the Kitsu server (shots, assets, tasks, comments, previews).
+        Kitsu only deletes CLOSED projects, so it is closed first. Returns (ok, message);
+        a project that's already gone counts as success."""
+        import gazu
+        if not kitsu_id:
+            return False, "This project isn't linked to Kitsu."
+        try:
+            ids = self.all_project_ids()
+            if ids is not None and kitsu_id not in ids:
+                return True, "Already gone from Kitsu."
+            proj = gazu.project.get_project(kitsu_id)
+            try:
+                gazu.project.close_project(proj)
+            except Exception as e:   # already closed, or no "Closed" status: try the delete anyway
+                print(f"MuffinPipeline: could not close Kitsu project first: {e}")
+            gazu.project.remove_project(proj, force=True)
+            return True, f"Deleted from Kitsu ({self.host})."
+        except Exception as e:
+            msg = str(e)
+            if "403" in msg or "orbidden" in msg:
+                msg = "your Kitsu account isn't allowed to delete projects (Kitsu admins only)."
+            return False, f"Could not delete it on Kitsu: {msg}"
 
     def disconnect(self):
         """Log out and clear connection state."""
@@ -238,7 +271,7 @@ class KitsuManager:
 
     # ---- import ----
     def import_project(self, kitsu_project, hub, root_dir, current_user="", progress=None):
-        """Create (or reuse) a CGPipeline project from a Kitsu project and import
+        """Create (or reuse) a MuffinPipeline project from a Kitsu project and import
         its assets, shots, and tasks. Returns a summary dict."""
         import gazu
 
@@ -433,7 +466,7 @@ class KitsuManager:
         email_to_person = {(p.get("email") or "").lower(): p for p in persons if p.get("email")}
 
         def role_for(person):
-            return "admin" if (person or {}).get("role") in ("admin", "manager") else "artist"
+            return kitsu_role_to_pipeline((person or {}).get("role"))
 
         # --- #3 Roles ---
         for u in auth.users:
@@ -483,7 +516,7 @@ class KitsuManager:
         return result
 
     def upload_project_to_kitsu(self, local_project, hub, progress=None):
-        """Push a local CGPipeline project up to Kitsu (one-way: pipeline -> Kitsu),
+        """Push a local MuffinPipeline project up to Kitsu (one-way: pipeline -> Kitsu),
         creating the project plus its assets, shots, and tasks, then linking the
         local project to the new Kitsu project. Every Kitsu call is defensive so a
         permission/server hiccup on one entity doesn't abort the whole upload."""
@@ -610,7 +643,7 @@ class KitsuManager:
                             kentity = gazu.shot.new_shot(kproj, seq, ename, **kwargs)
                         summary["shots"] += 1
             except Exception as e:
-                print(f"CGPipeline Kitsu upload: entity '{ename}' failed: {e}")
+                print(f"MuffinPipeline Kitsu upload: entity '{ename}' failed: {e}")
                 kentity = None
 
             if not kentity:

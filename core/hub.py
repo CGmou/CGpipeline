@@ -47,7 +47,7 @@ class HubManager:
                 if changed:
                     self.save_projects()
             except Exception as e:
-                print(f"CGPipeline Error: Failed to load index from {self.index_file}: {e}")
+                print(f"MuffinPipeline Error: Failed to load index from {self.index_file}: {e}")
                 self.projects = []
         else:
             self.projects = []
@@ -59,9 +59,9 @@ class HubManager:
             with open(self.index_file, "w") as f:
                 json.dump(self.projects, f, indent=4)
         except Exception as e:
-            print(f"CGPipeline Error: Failed to save index to {self.index_file}: {e}")
+            print(f"MuffinPipeline Error: Failed to save index to {self.index_file}: {e}")
 
-    def create_project(self, name, root_dir, thumbnail="", fps=24, color_management="ACES 1.3"):
+    def create_project(self, name, root_dir, thumbnail="", fps=24, color_management="ACES 1.3", renderers=None):
         # Use the provided root_dir if different from self.project_root, 
         # but usually they should match in this new architecture.
         active_root = root_dir if root_dir else self.project_root
@@ -82,6 +82,7 @@ class HubManager:
             "thumbnail": thumbnail,
             "fps": fps,
             "color_management": color_management,
+            "renderers": list(renderers or []),
             "created_at": datetime.now().isoformat()
         }
         
@@ -95,11 +96,17 @@ class HubManager:
         try:
             from .registry import TaskRegistry
             reg = TaskRegistry(project_path)
+            changed = False
             if reg.data.get("project_name") != name:
                 reg.data["project_name"] = name
+                changed = True
+            if reg.data.get("renderers") != project["renderers"]:
+                reg.data["renderers"] = project["renderers"]
+                changed = True
+            if changed:
                 reg.save()
         except Exception as e:
-            print(f"CGPipeline: Could not seed registry project_name for '{name}': {e}")
+            print(f"MuffinPipeline: Could not seed registry project_name for '{name}': {e}")
 
         return project
 
@@ -133,13 +140,13 @@ class HubManager:
             project_path = target_project.get("path")
             if project_path and os.path.exists(project_path):
                 if not is_safe_subpath(project_path, self.project_root):
-                    print(f"CGPipeline Error: Refusing to delete project folder outside the active root: {project_path}")
+                    print(f"MuffinPipeline Error: Refusing to delete project folder outside the active root: {project_path}")
                 else:
                     try:
                         import shutil
                         shutil.rmtree(project_path)
                     except Exception as e:
-                        print(f"CGPipeline Error: Failed to remove project folder: {e}")
+                        print(f"MuffinPipeline Error: Failed to remove project folder: {e}")
 
             self.projects = [p for p in self.projects if p["id"] != project_id]
             self.save_projects()

@@ -37,7 +37,10 @@ class WorkspaceView(QWidget):
         self.project_sheet = ProjectSheet(self.registry)
         self.views.addWidget(self.dashboard)
         self.views.addWidget(self.project_sheet)
-        if not self.auth.is_admin(): self.dashboard.add_btn.hide()
+        # managers (admin / supervisor / lead / project manager / coordinator) see all tasks,
+        # create and edit them — core/constants.py MANAGER_ROLES
+        if not self.auth.can_manage(): self.dashboard.add_btn.hide()
+        self.dashboard.current_role = self.auth.role
         self.header.view_changed.connect(self.switch_view)
         self.header.back_to_hub.connect(self.exit_requested.emit)
         self.header.logout_requested.connect(self.logout_requested.emit)
@@ -45,12 +48,35 @@ class WorkspaceView(QWidget):
         self.dashboard.modify_requested.connect(self.on_modify_task)
         self.dashboard.start_work_requested.connect(self.on_start_new_work)
         self.dashboard.continue_work_requested.connect(self.on_continue_work)
+        self.dashboard.status_change_requested.connect(self.on_status_change)
+        self.dashboard.review_queue_requested.connect(
+            lambda: getattr(self.window(), "on_open_review_queue", lambda: None)())
         self.refresh_all()
 
     def refresh_all(self):
-        is_admin = self.auth.is_admin()
+        is_admin = self.auth.can_manage()
         self.dashboard.refresh(is_admin=is_admin)
         self.project_sheet.refresh(is_admin=is_admin)
+
+    def on_status_change(self, task_obj, status):
+        """Status picked on a task card. Goes through the review history so it's recorded
+        (who / when), notifies the right people and mirrors to Kitsu, like a review action."""
+        from core import reviews
+        from core.constants import allowed_statuses
+        user = self.registry.current_user
+        if status not in allowed_statuses(self.auth.role, user, task_obj):
+            QMessageBox.warning(self, "Status", f"You can't set '{status}' on this task.")
+            return
+        if task_obj.get("status") == status:
+            return
+        latest = reviews.latest_revision(self.project_path, task_obj["id"])
+        try:
+            reviews.comment(self.project_path, task_obj["id"], user, text="", status=status,
+                            rev=latest["rev"] if latest else None)
+        except Exception as e:
+            QMessageBox.warning(self, "Status", f"Could not change the status:\n{e}")
+            return
+        self.refresh_all()
 
     def switch_view(self, view):
         if view == "desk": self.views.setCurrentWidget(self.dashboard)
@@ -70,6 +96,9 @@ class WorkspaceView(QWidget):
                 if task:
                     upd = {"assigned_to": data["assigned_to"]}
                     if data.get("frame_range"): upd["frame_start"], upd["frame_end"] = data["frame_range"]
+                    from core.constants import is_single_frame_type, SINGLE_FRAME
+                    if is_single_frame_type(t_type):   # asset-style task: one frame
+                        upd["frame_start"] = upd["frame_end"] = SINGLE_FRAME
                     self.registry.update_task(task["id"], **upd)
             self.refresh_all()
 
@@ -130,6 +159,8 @@ class WorkspaceView(QWidget):
             dcc_name = "Maya"
         elif ext in [".hip", ".hipnc", ".hiplc"]:
             dcc_name = "Houdini"
+        elif ext == ".nk":
+            dcc_name = "Nuke"
         else:
             # If extension is unknown, show selector
             self.show_dcc_selector(task_obj)
@@ -144,7 +175,11 @@ class WorkspaceView(QWidget):
                                 "Please set it in Settings -> DCC Paths.")
             return
 
-        success, err = launch_dcc(dcc_name, dcc_exe, task_obj, reg_path)
+        if not self.versions_ok(dcc_name, dcc_exe):
+            return
+        success, err = launch_dcc(dcc_name, dcc_exe, task_obj, reg_path, user=self.registry.current_user)
+        if success:
+            self._log_launch(dcc_name, task_obj)
         if success:
             if task_obj["status"] == DEFAULT_STATUS:
                 self.registry.update_task(task_obj["id"], status="Work In Progress")
@@ -170,15 +205,6 @@ class WorkspaceView(QWidget):
         dialog = QDialog(self)
         dialog.setWindowTitle("Select DCC")
         dialog.setMinimumWidth(320)
-        dialog.setStyleSheet("""
-            QDialog { background-color: #1E1E1E; }
-            QLabel { color: #BBB; }
-            QPushButton {
-                background-color: #2D2D2D; color: white; border: 1px solid #3D3D3D;
-                padding: 14px 20px; border-radius: 6px; font-weight: bold;
-            }
-            QPushButton:hover { background-color: #0078D4; border-color: #0078D4; }
-        """)
         layout = QVBoxLayout(dialog)
         layout.addWidget(QLabel(
             f"Choose a DCC for new task:\n"
@@ -187,7 +213,7 @@ class WorkspaceView(QWidget):
 
         row = QHBoxLayout()
         configured = self.auth.dcc_paths or {}
-        for dcc in ("Blender", "Maya", "Houdini"):
+        for dcc in ("Blender", "Maya", "Houdini", "Nuke"):
             btn = QPushButton(dcc)
             if not configured.get(dcc):
                 btn.setEnabled(False)
@@ -197,6 +223,38 @@ class WorkspaceView(QWidget):
         layout.addLayout(row)
         dialog.exec()
 
+    def _log_launch(self, dcc_name, task_obj):
+        try:
+            from core import activity
+            activity.log_event(self.project_path, "launch", self.registry.current_user or "", task_obj, dcc=dcc_name)
+        except Exception as e:
+            print(f"MuffinPipeline: activity log failed: {e}")
+
+    def versions_ok(self, dcc_name, dcc_exe):
+        """Compare this launch with the project's pinned software versions (project card >
+        Software). 'warn' asks; 'block' refuses unless you're an admin."""
+        from core import versioncheck
+        software = self.registry.data.get("software") or {}
+        problems = versioncheck.check(dcc_name, dcc_exe, software)
+        if not problems:
+            return True
+        block = self.registry.data.get("version_policy") == "block"
+        admin = self.auth.is_admin()
+        box = QMessageBox(self)
+        box.setWindowTitle("Software version mismatch")
+        box.setIcon(QMessageBox.Warning)
+        box.setText(f"This project is pinned to other versions than this {dcc_name} launch:")
+        box.setInformativeText(versioncheck.describe(problems) + "\n\n"
+                               "Point Settings > DCC Paths at the right version, or install the plug-in "
+                               "build the project uses." + ("\n\nThis project blocks other versions." if block else ""))
+        cancel = box.addButton("Cancel", QMessageBox.RejectRole)
+        go = None
+        if not block or admin:
+            go = box.addButton("Launch anyway (admin)" if block else "Launch anyway", QMessageBox.AcceptRole)
+        box.setDefaultButton(cancel)
+        box.exec()
+        return go is not None and box.clickedButton() is go
+
     def launch_task(self, dcc_name, task_obj, dialog=None):
         dcc_exe = self.auth.dcc_paths.get(dcc_name)
         reg_path = os.path.join(self.project_path, "registry.json")
@@ -204,7 +262,11 @@ class WorkspaceView(QWidget):
             target = dialog if dialog else self
             QMessageBox.warning(target, "Not Configured", "Path for " + dcc_name + " is not set in Settings.")
             return
-        success, err = launch_dcc(dcc_name, dcc_exe, task_obj, reg_path)
+        if not self.versions_ok(dcc_name, dcc_exe):
+            return
+        success, err = launch_dcc(dcc_name, dcc_exe, task_obj, reg_path, user=self.registry.current_user)
+        if success:
+            self._log_launch(dcc_name, task_obj)
         if success:
             if task_obj["status"] == DEFAULT_STATUS: self.registry.update_task(task_obj["id"], status="Work In Progress")
             self.refresh_all()

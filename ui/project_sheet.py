@@ -1,6 +1,39 @@
-﻿from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QTreeWidget, QTreeWidgetItem, QLabel, QHeaderView, QPushButton, QInputDialog, QMessageBox
-from PySide6.QtCore import Qt
+﻿from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTreeWidget, QTreeWidgetItem, QLabel, QHeaderView,
+                               QPushButton, QInputDialog, QMessageBox, QLineEdit, QStyledItemDelegate, QStyle)
+from PySide6.QtCore import Qt, QRectF
+from PySide6.QtGui import QColor, QPainter, QFont, QBrush
 from core.constants import TASK_STATUSES, DEFAULT_STATUS
+from ui import theme
+
+COL_STATUS, COL_PRIORITY, COL_ASSIGNED, COL_RANGE = 2, 3, 4, 5
+PRIORITY_COLORS = {"Low": theme.MUTED, "Normal": theme.MUTED, "High": theme.AMBER_SOFT_FG, "Critical": "#FF9A80"}
+
+
+class StatusPillDelegate(QStyledItemDelegate):
+    """Draws the Status column as a coloured pill (Graphite status colours)."""
+
+    def paint(self, painter, option, index):
+        status = index.data(Qt.DisplayRole) or ""
+        if status not in theme.STATUS:
+            return super().paint(painter, option, index)
+        if option.state & QStyle.State_Selected:
+            painter.fillRect(option.rect, theme.qc(theme.RAISED))
+        bg, fg, _short = theme.status_colors(status)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        f = QFont(option.font)
+        f.setPixelSize(11)
+        f.setWeight(QFont.DemiBold)
+        painter.setFont(f)
+        w = painter.fontMetrics().horizontalAdvance(status) + 20
+        r = QRectF(option.rect.x() + 6, option.rect.center().y() - 10, w, 20)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(theme.qc(bg))
+        painter.drawRoundedRect(r, 10, 10)
+        painter.setPen(theme.qc(fg))
+        painter.drawText(r, Qt.AlignCenter, status)
+        painter.restore()
+
 
 class ProjectSheet(QWidget):
     def __init__(self, registry):
@@ -10,66 +43,86 @@ class ProjectSheet(QWidget):
         self.setup_ui()
 
     def setup_ui(self):
+        from ui.shell import icon
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(30, 30, 30, 30)
+        layout.setContentsMargins(36, 28, 36, 24)
+        layout.setSpacing(16)
 
-        title = QLabel("PROJECT MASTER SHEET")
-        title.setStyleSheet("font-size: 24px; font-weight: bold; color: #EEEEEE;")
+        header = QHBoxLayout()
+        titles = QVBoxLayout()
+        titles.setSpacing(4)
+        self.meta_label = theme.label("", "subtitle")
+        self.meta_label.setStyleSheet("font-size: 12px;")
+        titles.addWidget(self.meta_label)
+        titles.addWidget(theme.label("Project Sheet", "title"))
+        header.addLayout(titles, 1)
+        self.counts = {}
+        for key, color in (("tasks", theme.TEXT), ("waiting", "#A9C2FF"), ("retakes", "#FF9A80"), ("done", "#7FE0A6")):
+            box = QHBoxLayout()
+            box.setSpacing(5)
+            n = QLabel("0")
+            n.setStyleSheet(f"color: {color}; font-size: 17px; font-weight: 600;")
+            box.addWidget(n, 0, Qt.AlignBottom)
+            cap = theme.label(key, "muted")
+            cap.setStyleSheet("font-size: 12px; padding-bottom: 2px;")
+            box.addWidget(cap, 0, Qt.AlignBottom)
+            header.addSpacing(16)
+            header.addLayout(box)
+            self.counts[key] = n
+        layout.addLayout(header)
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Filter by name, task, person")
+        self.search.addAction(icon("search", theme.MUTED, 15), QLineEdit.LeadingPosition)
+        self.search.setFixedWidth(300)
+        self.search.textChanged.connect(self._apply_filter)
+        toolbar.addWidget(self.search)
+        toolbar.addStretch()
+        self.refresh_btn = theme.button("", "quiet")
+        self.refresh_btn.setIcon(icon("refresh", theme.TEXT2, 15))
+        self.refresh_btn.setToolTip("Refresh")
+        self.refresh_btn.setFixedWidth(40)
+        self.expand_btn = theme.button("Expand all", "quiet")
+        self.collapse_btn = theme.button("Collapse all", "quiet")
+        for b in (self.refresh_btn, self.expand_btn, self.collapse_btn):
+            toolbar.addWidget(b)
+        layout.addLayout(toolbar)
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(7)
-        self.tree.setHeaderLabels(["Entity / Task", "Category", "Status", "Priority", "Assigned To", "Range", "Date"])
-        
+        self.tree.setHeaderLabels(["ENTITY / TASK", "CATEGORY", "STATUS", "PRIORITY", "ASSIGNED", "FRAMES", "UPDATED"])
         self.tree.header().setSectionResizeMode(QHeaderView.Interactive)
         self.tree.header().setStretchLastSection(True)
-        
-        self.tree.setStyleSheet("""
-            QTreeWidget {
-                background-color: #1E1E1E; border: 1px solid #333333; color: #CCCCCC; font-size: 13px; outline: none;
-            }
-            QTreeWidget::item { padding: 8px; border-bottom: 1px solid #2A2A2A; }
-            QHeaderView::section {
-                background-color: #2D2D2D; color: #888888; padding: 5px; border: none; font-weight: bold; border-right: 1px solid #333;
-            }
-            
-            QScrollBar:vertical {
-                border: none; background: #1A1A1A; width: 10px; margin: 0px 0px 0px 0px;
-            }
-            QScrollBar::handle:vertical {
-                background: #333; min-height: 20px; border-radius: 5px;
-            }
-            QScrollBar::handle:vertical:hover { background: #444; }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
-            
-            QScrollBar:horizontal {
-                border: none; background: #1A1A1A; height: 10px; margin: 0px 0px 0px 0px;
-            }
-            QScrollBar::handle:horizontal {
-                background: #333; min-width: 20px; border-radius: 5px;
-            }
-            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }
-        """)
+        self.tree.setItemDelegateForColumn(COL_STATUS, StatusPillDelegate(self.tree))
+        self.tree.setIndentation(18)
+        self.tree.setUniformRowHeights(True)
         self.tree.itemDoubleClicked.connect(self.on_item_double_clicked)
-
-        toolbar = QHBoxLayout()
-        self.refresh_btn = QPushButton("REFRESH")
-        self.expand_btn = QPushButton("EXPAND ALL")
-        self.collapse_btn = QPushButton("COLLAPSE ALL")
-        for b in [self.refresh_btn, self.expand_btn, self.collapse_btn]:
-            b.setStyleSheet("QPushButton { background-color: #333; color: #AAA; border: 1px solid #444; padding: 5px 15px; border-radius: 4px; font-size: 10px; font-weight: bold; } QPushButton:hover { background-color: #444; color: white; }")
-
         self.refresh_btn.clicked.connect(lambda: self.refresh(is_admin=self.is_admin))
         self.expand_btn.clicked.connect(self.tree.expandAll)
         self.collapse_btn.clicked.connect(self.tree.collapseAll)
-
-        toolbar.addWidget(title)
-        toolbar.addStretch()
-        toolbar.addWidget(self.refresh_btn)
-        toolbar.addWidget(self.expand_btn)
-        toolbar.addWidget(self.collapse_btn)
-        layout.addLayout(toolbar)
-
         layout.addWidget(self.tree)
+        hint = theme.label("Double-click a status, priority, person or frame range to change it.", "muted")
+        hint.setStyleSheet("font-size: 11px;")
+        layout.addWidget(hint)
+
+    def _apply_filter(self, text):
+        q = (text or "").strip().lower()
+
+        def visit(item):
+            own = any(q in (item.text(c) or "").lower() for c in range(self.tree.columnCount()))
+            child_hit = False
+            for i in range(item.childCount()):
+                child_hit = visit(item.child(i)) or child_hit
+            show = not q or own or child_hit
+            item.setHidden(not show)
+            if q and child_hit:
+                item.setExpanded(True)
+            return show
+
+        for i in range(self.tree.topLevelItemCount()):
+            visit(self.tree.topLevelItem(i))
 
     def get_expanded_state(self):
         expanded_paths = []
@@ -95,6 +148,32 @@ class ProjectSheet(QWidget):
         for i in range(self.tree.topLevelItemCount()):
             traverse(self.tree.topLevelItem(i), [])
 
+    def _team_of(self, username):
+        try:
+            u = next((u for u in self.parent().parent().auth.users if u["username"] == username), None)
+            return ", ".join(u.get("teams") or []) if u else ""
+        except Exception:
+            return ""
+
+    def _task_row(self, parent, t):
+        fs, fe = t.get("frame_start"), t.get("frame_end")
+        f_range = "-" if fs is None else (str(fs) if fs == fe else f"{fs}-{fe}")
+        date_val = t.get("updated_at", "-") if t.get("status") != DEFAULT_STATUS else "-"
+        who = t.get("assigned_to", "-")
+        item = QTreeWidgetItem(parent, [str(t.get("type")), "", t.get("status", DEFAULT_STATUS),
+                                        t.get("priority", "Normal"), who, f_range, date_val])
+        item.setData(0, Qt.UserRole, t.get("id"))
+        team = self._team_of(who)
+        if team:
+            item.setToolTip(COL_ASSIGNED, f"{who} · {team}")
+            item.setText(COL_ASSIGNED, f"{who}  ·  {team}")
+            item.setData(COL_ASSIGNED, Qt.UserRole, who)
+        item.setForeground(COL_PRIORITY, QBrush(theme.qc(PRIORITY_COLORS.get(t.get("priority", "Normal"), theme.MUTED))))
+        item.setFont(COL_RANGE, theme.mono_font(12))
+        item.setForeground(COL_RANGE, QBrush(theme.qc(theme.TEXT2)))
+        item.setForeground(6, QBrush(theme.qc(theme.MUTED)))
+        return item
+
     def refresh(self, is_admin=False):
         self.is_admin = is_admin
         # Reload from disk so the sheet reflects status/assignment changes made
@@ -103,104 +182,70 @@ class ProjectSheet(QWidget):
         expanded_paths = self.get_expanded_state()
         self.tree.clear()
 
-        group_display = {
-            "Char": "Characters",
-            "Props": "Props",
-            "Sets": "Sets",
-            "Vehicles": "Vehicles"
-        }
-        
-        # Reverse mapping for display logic
-        asset_map_rev = {v: k for k, v in group_display.items()}
-        # Ensure it handles both ways just in case
-        asset_map_rev.update({
-            "Char": "Characters",
-            "Props": "Props",
-            "Sets": "Sets",
-            "Vehicles": "Vehicles"
-        })
+        tasks = self.registry.tasks
+        self.meta_label.setText(theme.project_crumb(self.registry.data.get("project_name", "")))
+        self.counts["tasks"].setText(str(len(tasks)))
+        self.counts["waiting"].setText(str(sum(t.get("status") == "Waiting For Approval" for t in tasks)))
+        self.counts["retakes"].setText(str(sum(t.get("status") == "Retake" for t in tasks)))
+        self.counts["done"].setText(str(sum(t.get("status") == "Done" for t in tasks)))
 
-
+        group_display = {"Char": "Characters", "Props": "Props", "Sets": "Sets", "Vehicles": "Vehicles"}
         entities = {}
-        for task in self.registry.tasks:
+        for task in tasks:
             name = task.get("name", "Unnamed")
-            if name not in entities:
-                entities[name] = {"category": task.get("category"), "sub_category": task.get("sub_category"), "tasks": []}
-            entities[name]["tasks"].append(task)
+            entities.setdefault(name, {"category": task.get("category"), "sub_category": task.get("sub_category"),
+                                       "tasks": []})["tasks"].append(task)
 
-        categories = ["Assets", "Shots"]
-        for cat in categories:
-            cat_item = QTreeWidgetItem(self.tree, [cat])
-            cat_item.setExpanded(True)
-            cat_item.setForeground(0, Qt.gray)
+        group_font = QFont(theme.UI_FONT)
+        group_font.setPixelSize(11)
+        group_font.setWeight(QFont.Bold)
+        group_font.setLetterSpacing(QFont.AbsoluteSpacing, 1)
+        entity_font = QFont(theme.UI_FONT)
+        entity_font.setPixelSize(13)
+        entity_font.setWeight(QFont.DemiBold)
 
+        for cat in ("Assets", "Shots"):
             cat_entities = {k: v for k, v in entities.items() if v["category"] == cat}
+            cat_item = QTreeWidgetItem(self.tree, [f"{cat.upper()}  ·  {len(cat_entities)}"])
+            cat_item.setFont(0, group_font)
+            cat_item.setForeground(0, QBrush(theme.qc(theme.MUTED)))
+            cat_item.setFirstColumnSpanned(True)
+            cat_item.setExpanded(True)
 
             if cat == "Shots":
                 shot_groups = {}
                 for name, data in cat_entities.items():
-                    parts = name.split("_")
-                    shot_prefix = parts[0] if parts else "Unknown"
-                    if shot_prefix not in shot_groups:
-                        shot_groups[shot_prefix] = {}
-                    shot_groups[shot_prefix][name] = data
-
-                for shot_prefix in sorted(shot_groups.keys()):
-                    prefix_item = QTreeWidgetItem(cat_item, [shot_prefix])
-                    prefix_item.setBackground(0, Qt.darkBlue)
-                    prefix_item.setForeground(0, Qt.white)
-
-                    sequences = shot_groups[shot_prefix]
-                    for seq_name in sorted(sequences.keys()):
-                        seq_data = sequences[seq_name]
+                    prefix = (name.split("_") or ["Unknown"])[0]
+                    shot_groups.setdefault(prefix, {})[name] = data
+                for prefix in sorted(shot_groups):
+                    prefix_item = QTreeWidgetItem(cat_item, [prefix])
+                    prefix_item.setFont(0, entity_font)
+                    prefix_item.setForeground(0, QBrush(theme.qc(theme.TEXT2)))
+                    for seq_name in sorted(shot_groups[prefix]):
                         seq_item = QTreeWidgetItem(prefix_item, [seq_name])
-                        seq_item.setForeground(0, Qt.cyan)
-
-                        for t in seq_data["tasks"]:
-                            f_start = t.get("frame_start", "-")
-                            f_end = t.get("frame_end", "-")
-                            f_range = str(f_start) + "-" + str(f_end) if f_start != "-" else "-"
-                            
-                            date_val = t.get("updated_at", "-") if t.get("status") != DEFAULT_STATUS else "-"
-                            
-                            t_item = QTreeWidgetItem(seq_item, [
-                                "   " + str(t.get("type")),
-                                "", 
-                                t.get("status", DEFAULT_STATUS),
-                                t.get("priority", "Normal"),
-                                t.get("assigned_to", "-"),
-                                f_range,
-                                date_val
-                            ])
-                            t_item.setData(0, Qt.UserRole, t.get("id"))
+                        seq_item.setFont(0, entity_font)
+                        for t in shot_groups[prefix][seq_name]["tasks"]:
+                            self._task_row(seq_item, t)
             else:
-                for name in sorted(cat_entities.keys()):
+                for name in sorted(cat_entities):
                     data = cat_entities[name]
-                    clean_cat = asset_map_rev.get(data["sub_category"], data["sub_category"])
-                    entity_item = QTreeWidgetItem(cat_item, [name, clean_cat])
-                    entity_item.setBackground(0, Qt.darkCyan)
-                    entity_item.setForeground(0, Qt.white)
-
+                    entity_item = QTreeWidgetItem(cat_item, [name, group_display.get(data["sub_category"], data["sub_category"])])
+                    entity_item.setFont(0, entity_font)
+                    entity_item.setForeground(1, QBrush(theme.qc(theme.MUTED)))
                     for t in data["tasks"]:
-                        date_val = t.get("updated_at", "-") if t.get("status") != DEFAULT_STATUS else "-"
-
-                        t_item = QTreeWidgetItem(entity_item, [
-                            "   " + str(t.get("type")),
-                            "",
-                            t.get("status", DEFAULT_STATUS),
-                            t.get("priority", "Normal"),
-                            t.get("assigned_to", "-"),
-                            "-",
-                            date_val
-                        ])
-                        t_item.setData(0, Qt.UserRole, t.get("id"))
+                        self._task_row(entity_item, t)
 
         self.restore_expanded_state(expanded_paths)
-        self.tree.setColumnWidth(0, 250)
-        self.tree.setColumnWidth(2, 120)
+        if not expanded_paths:
+            self.tree.expandToDepth(2)
+        self.tree.setColumnWidth(0, 260)
+        self.tree.setColumnWidth(1, 110)
+        self.tree.setColumnWidth(2, 190)
         self.tree.setColumnWidth(3, 100)
-        self.tree.setColumnWidth(4, 120)
-        self.tree.setColumnWidth(5, 100)
+        self.tree.setColumnWidth(4, 190)
+        self.tree.setColumnWidth(5, 110)
+        if self.search.text():
+            self._apply_filter(self.search.text())
 
     def on_item_double_clicked(self, item, column):
         task_id = item.data(0, Qt.UserRole)
@@ -225,10 +270,17 @@ class ProjectSheet(QWidget):
                 self.registry.update_task(task_id, priority=val)
                 self.refresh(is_admin=True)
         elif column == 4: # Assigned To
-            users = [u["username"] for u in self.parent().parent().auth.users]
-            current = item.text(column)
-            val, ok = QInputDialog.getItem(self, "Quick Edit Assignment", "Select User:", users, users.index(current) if current in users else 0, False)
-            if ok:
+            # "name   [Team, Team]" sorted by team, so you pick from the right team
+            people = sorted(self.parent().parent().auth.users,
+                            key=lambda u: ((u.get("teams") or ["~"])[0].lower(), u["username"].lower()))
+            labels = [u["username"] + (f"   [{', '.join(u['teams'])}]" if u.get("teams") else "")
+                      for u in people]
+            names = [u["username"] for u in people]
+            current = item.data(column, Qt.UserRole) or item.text(column)
+            val, ok = QInputDialog.getItem(self, "Quick Edit Assignment", "Select User:", labels,
+                                           names.index(current) if current in names else 0, False)
+            val = names[labels.index(val)] if ok and val in labels else None
+            if ok and val:
                 self.registry.update_task(task_id, assigned_to=val)
                 self.refresh(is_admin=True)
         elif column == 5 and task.get("category") == "Shots": # Range

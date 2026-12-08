@@ -1,17 +1,17 @@
-"""One-time installer: make CGPipeline load automatically every time Houdini starts.
+"""One-time installer: make MuffinPipeline load automatically every time Houdini starts.
 
 Run once with any Python:
 
     python install_houdini.py
 
-It writes a small Houdini *package* file (cgpipeline.json) into the `packages` folder
+It writes a small Houdini *package* file (muffinpipeline.json) into the `packages` folder
 of every Houdini user-preferences directory it finds (e.g. Documents/houdini21.0). The
-package puts core/dcc/houdini on HOUDINI_PATH — so Houdini discovers the CGPipeline shelf,
+package puts core/dcc/houdini on HOUDINI_PATH — so Houdini discovers the MuffinPipeline shelf,
 Python Panel and startup scripts — and on PYTHONPATH so those scripts can import the
-integration module. After this, CGPipeline loads on every Houdini launch, with no need to
+integration module. After this, MuffinPipeline loads on every Houdini launch, with no need to
 go through the dashboard.
 
-Safe to re-run: it overwrites only its own cgpipeline.json. To uninstall, delete that file
+Safe to re-run: it overwrites only its own muffinpipeline.json. To uninstall, delete that file
 from each Houdini prefs `packages` folder.
 
 See: https://www.sidefx.com/docs/houdini/ref/plugins.html (Packages)
@@ -51,7 +51,7 @@ def houdini_pref_dirs():
 def build_package(dcc_dir):
     """A Houdini package: `path` adds the folder to HOUDINI_PATH (so scripts/,
     python_panels/ and toolbar/ are discovered); `env` prepends it to PYTHONPATH so the
-    startup scripts can `import cgpipeline_houdini`."""
+    startup scripts can `import muffinpipeline_houdini`."""
     fwd = dcc_dir.replace("\\", "/")
     return {
         "path": fwd,
@@ -75,22 +75,33 @@ def main():
         return 1
 
     package = build_package(dcc_dir)
-    written = []
+    written, removed = [], []
     for pref in pref_dirs:
         packages_dir = os.path.join(pref, "packages")
         os.makedirs(packages_dir, exist_ok=True)
-        target = os.path.join(packages_dir, "cgpipeline.json")
+        # This tool used to be called CGPipeline, and its package pointed at the
+        # same folder — leaving it behind would load every shelf and panel twice.
+        legacy = os.path.join(packages_dir, "cgpipeline.json")
+        if os.path.isfile(legacy):
+            try:
+                os.remove(legacy)
+                removed.append(legacy)
+            except OSError as exc:
+                print("  ! could not remove " + legacy + ": " + str(exc))
+        target = os.path.join(packages_dir, "muffinpipeline.json")
         with open(target, "w", encoding="utf-8") as f:
             json.dump(package, f, indent=4)
         written.append(target)
 
-    print("CGPipeline installed for Houdini.")
+    print("MuffinPipeline installed for Houdini.")
     print("  Plugin folder : " + dcc_dir)
     for w in written:
         print("  Package       : " + w)
+    for r in removed:
+        print("  Removed old   : " + r)
     print("")
-    print("Restart Houdini. The CGPipeline shelf loads automatically; add the panel via")
-    print("the Pane menu > New Pane Tab Type > Python Panel > CGPipeline (or the shelf's")
+    print("Restart Houdini. The MuffinPipeline shelf loads automatically; add the panel via")
+    print("the Pane menu > New Pane Tab Type > Python Panel > MuffinPipeline (or the shelf's")
     print("'Panel' button).")
     return 0
 
