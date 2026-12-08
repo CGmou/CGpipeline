@@ -12,49 +12,6 @@ class NewTaskDialog(QDialog):
         self.auth = auth_manager
         self.setWindowTitle("Create New Task")
         self.setMinimumWidth(450)
-        self.setStyleSheet("""
-            QDialog { background-color: #1E1E1E; }
-            QLabel { color: #BBBBBB; font-size: 13px; font-family: "Segoe UI"; }
-            QLineEdit, QComboBox, QListWidget, QSpinBox {
-                background-color: #2D2D2D;
-                border: 1px solid #3D3D3D;
-                color: white;
-                padding: 8px;
-                border-radius: 4px;
-            }
-            QPushButton {
-                background-color: #0078D4;
-                color: white;
-                border: none;
-                padding: 10px;
-                border-radius: 4px;
-                font-weight: bold;
-            }
-            QPushButton:hover { background-color: #1086E0; }
-            #CategoryBtn {
-                background-color: #2D2D2D;
-                color: #888;
-                border: 1px solid #3D3D3D;
-                padding: 12px;
-                font-size: 14px;
-            }
-            #CategoryBtn[selected="true"] {
-                background-color: #0078D4;
-                color: white;
-                border: 1px solid #0078D4;
-            }
-            #SectionTitle {
-                color: #555;
-                font-weight: bold;
-                font-size: 10px;
-                text-transform: uppercase;
-                margin-top: 10px;
-            }
-            #NextBtn { background-color: #0078D4; }
-            #NextBtn:hover { background-color: #1086E0; }
-            #DoneBtn { background-color: #28A745; }
-            #DoneBtn:hover { background-color: #218838; }
-        """)
         self.category = "Assets"
         self.asset_map = {
             "Character": "Char",
@@ -97,7 +54,7 @@ class NewTaskDialog(QDialog):
         layout.addWidget(title2)
         
         self.details_container = QFrame()
-        self.details_container.setStyleSheet("background-color: #252525; border-radius: 8px;")
+        self.details_container.setObjectName("Panel")
         self.details_layout = QFormLayout(self.details_container)
         self.details_layout.setContentsMargins(15, 15, 15, 15)
         self.details_layout.setSpacing(12)
@@ -120,7 +77,7 @@ class NewTaskDialog(QDialog):
         shot_name_layout.setSpacing(5)
         
         label_sh = QLabel("SH")
-        label_sh.setStyleSheet("color: #666; font-weight: bold;")
+        label_sh.setStyleSheet("color: #8A909B; font-weight: 600;")
         shot_name_layout.addWidget(label_sh)
         self.shot_num = QSpinBox()
         self.shot_num.setRange(1, 999)
@@ -128,7 +85,7 @@ class NewTaskDialog(QDialog):
         shot_name_layout.addWidget(self.shot_num)
         
         label_sq = QLabel("SQ")
-        label_sq.setStyleSheet("color: #666; font-weight: bold; margin-left: 10px;")
+        label_sq.setStyleSheet("color: #8A909B; font-weight: 600; margin-left: 10px;")
         shot_name_layout.addWidget(label_sq)
         self.seq_num = QSpinBox()
         self.seq_num.setRange(10, 9999)
@@ -166,13 +123,18 @@ class NewTaskDialog(QDialog):
         self.details_layout.addRow(self.frame_label, self.frame_widget)
         self.frame_label.setVisible(False)
         self.frame_widget.setVisible(False)
+        from core.constants import SINGLE_FRAME
+        self.single_frame_note = QLabel(f"Asset tasks (model / texture / rig / lookdev) are a single "
+                                        f"frame: {SINGLE_FRAME}.")
+        self.single_frame_note.setStyleSheet("color: #8A909B; font-size: 11px;")
+        self.details_layout.addRow("", self.single_frame_note)
 
         self.assign_combo = QComboBox()
         self.assign_combo.addItems([u["username"] for u in self.auth.users])
         self.details_layout.addRow("Assign To:", self.assign_combo)
 
         self.thumb_btn = QPushButton("Browse...")
-        self.thumb_btn.setStyleSheet("background-color: #333; color: #AAA; text-align: left; padding-left: 10px;")
+        self.thumb_btn.setStyleSheet("text-align: left; padding-left: 10px;")
         self.thumb_btn.clicked.connect(self.on_pick_thumbnail)
         self.details_layout.addRow("Thumbnail:", self.thumb_btn)
 
@@ -185,7 +147,7 @@ class NewTaskDialog(QDialog):
         tasks_header.addStretch()
         
         self.select_all_btn = QPushButton("SELECT ALL")
-        self.select_all_btn.setStyleSheet("background: transparent; color: #0078D4; font-size: 10px; font-weight: bold; padding: 0;")
+        self.select_all_btn.setStyleSheet("background: transparent; border: none; color: #FFC06B; font-size: 11px; font-weight: 600; min-height: 0; padding: 2px 4px;")
         self.select_all_btn.setFixedWidth(80)
         self.select_all_btn.clicked.connect(self.toggle_all_tasks)
         tasks_header.addWidget(self.select_all_btn)
@@ -193,15 +155,6 @@ class NewTaskDialog(QDialog):
         layout.addLayout(tasks_header)
         
         self.type_list = QListWidget()
-        self.type_list.setStyleSheet("""
-            QListWidget { background-color: #252525; border: none; border-radius: 8px; outline: none; }
-            QListWidget::item { padding: 8px; border-bottom: 1px solid #2D2D2D; color: #CCC; }
-            QListWidget::item:hover { background-color: #2A2A2A; }
-            QListWidget::item:selected { background-color: #333; color: white; }
-            QListWidget::indicator { width: 18px; height: 18px; background-color: #1A1A1A; border: 1px solid #3D3D3D; border-radius: 3px; }
-            QListWidget::indicator:checked { background-color: #0078D4; border: 1px solid #0078D4; }
-            QListWidget::indicator:unchecked { background-color: #1A1A1A; }
-        """)
         self.type_list.itemClicked.connect(self.on_item_clicked)
         
         self.update_task_types()
@@ -297,7 +250,8 @@ class NewTaskDialog(QDialog):
         self.name_label.setText("Name:" if is_asset else "Shot Name:")
         self.frame_label.setVisible(not is_asset)
         self.frame_widget.setVisible(not is_asset)
-        
+        self.single_frame_note.setVisible(is_asset)
+
         self.update_task_types()
         self.select_all_btn.setText("SELECT ALL")
 

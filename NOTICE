@@ -1,0 +1,15 @@
+MuffinPipeline
+Copyright 2026 Wee Ke Xian
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The application icon (resources/muffin.ico, resources/muffin.png,
+docs/images/icon.png) is original artwork made for this project and is
+covered by the same license.
+
+This product bundles the following third-party material:
+
+  Inter typeface (resources/fonts/Inter-*.ttf)
+  Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+  Licensed under the SIL Open Font License, Version 1.1
+  (resources/fonts/Inter-LICENSE.txt)

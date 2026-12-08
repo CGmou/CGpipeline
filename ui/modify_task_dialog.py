@@ -9,12 +9,6 @@ class TaskRow(QFrame):
         super().__init__()
         self.task_obj = task_obj
         self.setObjectName("TaskRow")
-        self.setStyleSheet("""
-            #TaskRow { background-color: #252525; border-radius: 4px; padding: 5px; border: 1px solid transparent; }
-            #TaskRow:hover { background-color: #303030; border: 1px solid #444; }
-            QCheckBox::indicator { width: 18px; height: 18px; background-color: #1A1A1A; border: 1px solid #3D3D3D; border-radius: 3px; }
-            QCheckBox::indicator:checked { background-color: #0078D4; }
-        """)
         layout = QHBoxLayout(self)
 
         self.checkbox = QCheckBox()
@@ -23,7 +17,7 @@ class TaskRow(QFrame):
 
         self.type_label = QLabel(task_obj["type"])
         self.type_label.setFixedWidth(80)
-        self.type_label.setStyleSheet("font-weight: bold; color: #0078D4;")
+        self.type_label.setStyleSheet("font-weight: 700; color: #FFC06B;")
         layout.addWidget(self.type_label)
 
         self.status_combo = QComboBox()
@@ -74,19 +68,6 @@ class ModifyTaskDialog(QDialog):
         self.setMinimumHeight(450)
         self.thumbnail_path = tasks[0].get("thumbnail", "") if tasks else ""
 
-        self.setStyleSheet("""
-            QDialog { background-color: #1E1E1E; }
-            QLabel { color: #BBBBBB; font-size: 13px; }
-            QLineEdit, QComboBox, QListWidget {
-                background-color: #2D2D2D; border: 1px solid #3D3D3D; color: white; padding: 6px; border-radius: 4px;
-            }
-            QPushButton {
-                background-color: #0078D4; color: white; border: none; padding: 10px; border-radius: 4px; font-weight: bold;
-            }
-            #DeleteBtn { background-color: #A72828; }
-            #DeleteSelectedBtn { background-color: #721c24; color: #f8d7da; border: 1px solid #f5c6cb; }
-            #DeleteSelectedBtn:hover { background-color: #a72828; color: white; }
-        """)
         self.setup_ui()
 
     def setup_ui(self):
@@ -112,7 +93,7 @@ class ModifyTaskDialog(QDialog):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("background: transparent; border: none;")
+        scroll.setFrameShape(scroll.Shape.NoFrame)
         task_container = QWidget()
         self.task_layout = QVBoxLayout(task_container)
 
@@ -134,7 +115,7 @@ class ModifyTaskDialog(QDialog):
         self.delete_selected_btn.clicked.connect(self.on_delete_selected)
         
         self.add_task_btn = QPushButton("+ ADD")
-        self.add_task_btn.setStyleSheet("background-color: #28A745;")
+        self.add_task_btn.setProperty("variant", "primary")
         self.add_task_btn.clicked.connect(self.add_type_requested.emit)
         
         action_row.addWidget(self.delete_selected_btn)

@@ -1,15 +1,22 @@
-﻿from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QPushButton, QFrame, QHBoxLayout, QMenu
+﻿from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QPushButton, QFrame, QHBoxLayout, QMenu, QSizePolicy
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap, QColor, QAction
 import os
 from core.utils import get_latest_version, build_work_filename, get_placeholder_thumbnail
 from core.constants import STATUS_COLORS, short_status
+from ui import theme
+
+CARD_W = 280
+
 
 class TaskCard(QFrame):
+    """Graphite task card: thumbnail with the entity name, one row per task (type ·
+    version · status pill), then Continue / Status ▾ / … (design canvas: My Tasks)."""
     clicked = Signal(str)
     start_work_requested = Signal(dict)
     continue_work_requested = Signal(dict)
     modify_requested = Signal(str)
+    status_change_requested = Signal(dict, str)   # task, new status
 
     def __init__(self, task_data, is_admin=False, show_thumbs=True):
         super().__init__()
@@ -21,114 +28,133 @@ class TaskCard(QFrame):
         self.customContextMenuRequested.connect(self.show_context_menu)
 
     def setup_ui(self):
-        self.setFixedWidth(250)
-        self.setMinimumHeight(350)
-        self.setFrameShape(QFrame.StyledPanel)
-        self.setObjectName("TaskCard")
-
-        # Color Logic
-        border_color = "#3D3D3D"
-        bg_color = "#2D2D2D"
-        is_critical = any(t.get("priority") in ["High", "Critical"] for t in self.task_data.get("all_task_objs", []))
-        is_done = all(t.get("status") == "Done" for t in self.task_data.get("all_task_objs", []))
-        is_pending = any(t.get("status") == "Waiting For Approval" for t in self.task_data.get("all_task_objs", []))
-
-        if is_critical:
-            border_color = "#A72828"; bg_color = "#3A1A1A"
-        elif is_done:
-            border_color = "#28A745"; bg_color = "#1A3A1A"
-        elif is_pending:
-            border_color = "#0078D4"; bg_color = "#1A2A3A"
-
-        self.setStyleSheet(f"""
-            #TaskCard {{ background-color: {bg_color}; border-radius: 12px; border: 2px solid {border_color}; }}
-            #TaskCard:hover {{ border-color: #505050; background-color: #353535; }}
-            QLabel {{ color: #E0E0E0; font-family: "Segoe UI", sans-serif; }}
-            #Title {{ font-size: 16px; font-weight: bold; color: white; }}
-            #TaskRow {{ background-color: rgba(0,0,0,0.25); border-radius: 4px; }}
-            #TaskType {{ font-size: 10px; font-weight: bold; color: #AAAAAA; }}
-            #Version {{ font-size: 10px; color: #888888; font-style: italic; }}
-            #TaskStatus {{ font-size: 9px; color: #0078D4; text-transform: uppercase; font-weight: bold; }}
-            #TaskPriority {{ font-size: 8px; color: #888; font-weight: bold; padding: 2px 4px; border: 1px solid #444; border-radius: 3px; }}
-            #Thumbnail {{ background-color: #1A1A1A; border-radius: 8px; }}
-            #LaunchBtn {{ background-color: #444444; color: white; border: none; border-radius: 6px; padding: 12px; font-weight: bold; }}
-            #LaunchBtn:hover {{ background-color: #0078D4; }}
-        """)
+        from ui.shell import icon
+        from ui.project_hub import _rounded_top
+        self.setObjectName("Card")
+        self.setFixedWidth(CARD_W)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Maximum)
+        all_objs = self.task_data.get("all_task_objs", [])
+        pending = any(t.get("status") == "Waiting For Approval" for t in all_objs)
+        if pending:   # waiting for review: blue edge, like the review strip
+            self.setStyleSheet(f"QFrame#Card {{ background: {theme.PANEL}; border: 1px solid #34507F; border-radius: 12px; }}")
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(15, 15, 15, 15)
-        layout.setSpacing(10)
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setSpacing(0)
 
-        self.title_label = QLabel(self.task_data["name"])
-        self.title_label.setObjectName("Title")
-        self.title_label.setWordWrap(True)
-        layout.addWidget(self.title_label)
-
-        if self.show_thumbs:
-            self.thumb_label = QLabel()
-            self.thumb_label.setFixedSize(220, 110)
-            self.thumb_label.setObjectName("Thumbnail")
-            self.thumb_label.setAlignment(Qt.AlignCenter)
-
+        tw, th = CARD_W - 2, int((CARD_W - 2) / 2)
+        # thumbnails look like footage: same dark tones and overlay text in both modes
+        with theme.dark_scope():
+            thumb = QLabel()
+            thumb.setFixedSize(tw, th)
+            thumb.setProperty("muffinDark", True)
+            thumb.setStyleSheet(f"background: {theme.tone_for(self.task_data.get('name'))}; "
+                                f"border-top-left-radius: 11px; border-top-right-radius: 11px;")
             thumb_path = self.task_data.get("thumbnail", "")
-            if not (thumb_path and os.path.exists(thumb_path)):
-                thumb_path = get_placeholder_thumbnail()
-            if thumb_path and os.path.exists(thumb_path):
-                pix = QPixmap(thumb_path).scaled(220, 110, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-                self.thumb_label.setPixmap(pix)
-            else:
-                self.thumb_label.setText("No Thumbnail")
-            layout.addWidget(self.thumb_label)
+            if self.show_thumbs and thumb_path and os.path.exists(thumb_path):
+                pm = QPixmap(thumb_path)
+                if not pm.isNull():
+                    thumb.setPixmap(_rounded_top(pm, tw, th, 11))
+            over = QVBoxLayout(thumb)
+            over.setContentsMargins(12, 12, 12, 10)
+            cat = QLabel((self.task_data.get("sub_category") or self.task_data.get("category") or "").upper()
+                         .lstrip("0123456789_") or self.task_data.get("category", "").upper())
+            cat.setStyleSheet("background: rgba(15,16,18,0.72); color: #B4B9C2; font-size: 10px; font-weight: 600; "
+                              "border-radius: 6px; padding: 3px 8px;")
+            top = QHBoxLayout()
+            top.addWidget(cat)
+            top.addStretch()
+            over.addLayout(top)
+            over.addStretch()
+            self.title_label = QLabel(self.task_data["name"])
+            self.title_label.setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: 600; background: transparent;")
+            over.addWidget(self.title_label)
+        layout.addWidget(thumb)
 
-        self.task_list_container = QWidget()
-        task_list_layout = QVBoxLayout(self.task_list_container)
-        task_list_layout.setContentsMargins(0, 0, 0, 0)
-        task_list_layout.setSpacing(4)
-
-        all_tasks = self.task_data.get("all_task_objs", [])
+        rows = QVBoxLayout()
+        rows.setContentsMargins(10, 8, 10, 4)
+        rows.setSpacing(0)
         current_user = self.task_data.get("current_user", "Unknown")
-        display_tasks = all_tasks if self.is_admin else [t for t in all_tasks if t.get("assigned_to") == current_user]
-
+        display_tasks = all_objs if self.is_admin else [t for t in all_objs if t.get("assigned_to") == current_user]
         for task_obj in display_tasks:
-            row = QFrame()
-            row.setObjectName("TaskRow")
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(8, 6, 8, 6)
-
+            row = QHBoxLayout()
+            row.setContentsMargins(6, 6, 6, 6)
             t_type = QLabel(task_obj["type"])
-            t_type.setObjectName("TaskType")
-            row_layout.addWidget(t_type)
-
+            t_type.setStyleSheet("font-weight: 500;")
+            row.addWidget(t_type, 1)
+            if task_obj.get("priority") in ("High", "Critical"):
+                pr = QLabel("●")
+                pr.setToolTip(f"{task_obj['priority']} priority")
+                pr.setStyleSheet(f"color: {'#FF9A80' if task_obj['priority'] == 'Critical' else theme.AMBER_SOFT_FG}; font-size: 10px;")
+                row.addWidget(pr)
             v_num, _ = get_latest_version(task_obj["path"])
-            v_str = "v" + str(v_num).zfill(3) if v_num > 0 else "NEW"
-            v_label = QLabel(v_str)
-            v_label.setObjectName("Version")
-            row_layout.addWidget(v_label)
-            
-            # Priority
-            p_label = QLabel(task_obj.get("priority", "Normal").upper())
-            p_label.setObjectName("TaskPriority")
-            if task_obj.get("priority") in ["High", "Critical"]: p_label.setStyleSheet("color: #FF4444; border-color: #662222;")
-            row_layout.addWidget(p_label)
+            v_label = QLabel("v" + str(v_num).zfill(3) if v_num > 0 else "NEW")
+            v_label.setFont(theme.mono_font(11))
+            v_label.setStyleSheet(f"color: {theme.MUTED};")
+            row.addWidget(v_label)
+            bg, fg, short = theme.status_colors(task_obj.get("status"))
+            pill = QLabel(short)
+            pill.setAlignment(Qt.AlignCenter)
+            pill.setMinimumWidth(46)
+            pill.setToolTip(task_obj.get("status", ""))
+            pill.setStyleSheet(theme.pill_css(task_obj.get("status")))
+            row.addWidget(pill)
+            rows.addLayout(row)
+        layout.addLayout(rows)
 
-            row_layout.addStretch()
-
-            t_status = QLabel(short_status(task_obj["status"]))
-            t_status.setObjectName("TaskStatus")
-            t_status.setToolTip(task_obj["status"])   # full name on hover
-            status_color = STATUS_COLORS.get(task_obj["status"])
-            if status_color:
-                t_status.setStyleSheet(f"color: {status_color};")
-            row_layout.addWidget(t_status)
-
-            task_list_layout.addWidget(row)
-
-        layout.addWidget(self.task_list_container)
-        
-        self.launch_btn = QPushButton("CONTINUE WORK")
-        self.launch_btn.setObjectName("LaunchBtn")
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(12, 6, 12, 14)
+        btn_row.setSpacing(8)
+        self.launch_btn = theme.button("  Continue", "secondary")
+        self.launch_btn.setIcon(icon("play", theme.TEXT, 12, 2.5))
         self.launch_btn.clicked.connect(self.show_dept_menu)
-        layout.addWidget(self.launch_btn)
+        btn_row.addWidget(self.launch_btn, 1)
+        # Status ▾: change a task's status right here (who may set what: core/constants.py)
+        self.status_btn = theme.button("Status  ▾", "quiet")
+        self.status_btn.setToolTip("Change this task's status")
+        self.status_btn.clicked.connect(self.show_status_menu)
+        btn_row.addWidget(self.status_btn)
+        more = theme.button("", "quiet")
+        more.setIcon(icon("dots", theme.MUTED, 16, 3))
+        more.setFixedWidth(36)
+        more.setToolTip("More actions")
+        more.clicked.connect(lambda: self.show_context_menu(more.mapTo(self, more.rect().bottomLeft())))
+        btn_row.addWidget(more)
+        layout.addLayout(btn_row)
+        self.status_btn.setVisible(bool(self._status_tasks()))
+
+    def _status_tasks(self):
+        """[(task, allowed statuses)] for the tasks shown on this card that this user may change."""
+        from core.constants import allowed_statuses
+        role = self.task_data.get("current_role", "")
+        user = self.task_data.get("current_user", "")
+        out = []
+        for t in self.task_data.get("all_task_objs", []):
+            if not self.is_admin and t.get("assigned_to") != user:
+                continue
+            allowed = allowed_statuses(role, user, t)
+            if allowed:
+                out.append((t, allowed))
+        return out
+
+    def show_status_menu(self):
+        tasks = self._status_tasks()
+        if not tasks:
+            return
+        menu = QMenu(self)
+        for t, allowed in tasks:
+            target = menu if len(tasks) == 1 else menu.addMenu(f"{t.get('type', 'Task')}   ({short_status(t.get('status', ''))})")
+            if len(tasks) == 1:
+                head = menu.addAction(f"{t.get('type', 'Task')}  —  now: {t.get('status', '')}")
+                head.setEnabled(False)
+                menu.addSeparator()
+            for st in allowed:
+                act = QAction(st, self)
+                act.setCheckable(True)
+                act.setChecked(st == t.get("status"))
+                act.triggered.connect(lambda _=False, t=t, st=st: self.status_change_requested.emit(t, st))
+                target.addAction(act)
+        menu.exec(self.status_btn.mapToGlobal(self.status_btn.rect().bottomLeft()))
 
     def show_dept_menu(self):
         all_tasks = self.task_data.get("all_task_objs", [])
@@ -150,11 +176,6 @@ class TaskCard(QFrame):
 
         # Otherwise show menu
         menu = QMenu(self)
-        menu.setStyleSheet("""
-            QMenu { background-color: #2D2D2D; color: white; border: 1px solid #3D3D3D; }
-            QMenu::item { padding: 10px 30px; }
-            QMenu::item:selected { background-color: #0078D4; }
-        """)
 
         for task_obj in display_tasks:
             v_num, latest_file = get_latest_version(task_obj["path"])
@@ -177,10 +198,9 @@ class TaskCard(QFrame):
 
     def show_context_menu(self, pos):
         menu = QMenu(self)
-        menu.setStyleSheet("QMenu { background-color: #2D2D2D; color: white; border: 1px solid #3D3D3D; } QMenu::item:selected { background-color: #0078D4; }")
 
         if self.is_admin:
-            modify_action = QAction("Edit Tasks", self)
+            modify_action = QAction("Edit tasks…", self)
             modify_action.triggered.connect(lambda: self.modify_requested.emit(self.task_data["id"]))
             menu.addAction(modify_action)
             menu.addSeparator()
@@ -193,8 +213,32 @@ class TaskCard(QFrame):
             reveal_action.triggered.connect(make_reveal())
             menu.addAction(reveal_action)
 
+        # Review: open the task's review history in Muffin Review, or submit media to it.
+        tasks = [t for t in self.task_data.get("all_task_objs", []) if t.get("path")]
+        if tasks:
+            from core.review import project_of
+            from ui.notifications_ui import open_review
+            menu.addSeparator()
+            review_menu = menu.addMenu("Review…") if len(tasks) > 1 else menu
+            for t in tasks:
+                text = t.get("type", "Task") if len(tasks) > 1 else f"Review {t.get('type', '')}…"
+                act = QAction(text, self)
+                act.triggered.connect(lambda _=False, t=t: open_review(project_of(t["path"]), t, self.window()))
+                review_menu.addAction(act)
+            submit_menu = menu.addMenu("Submit for Review…") if len(tasks) > 1 else menu
+            for t in tasks:
+                text = t.get("type", "Task") if len(tasks) > 1 else f"Submit {t.get('type', '')} for Review…"
+                act = QAction(text, self)
+                act.triggered.connect(lambda _=False, t=t: self._submit_review(project_of(t["path"]), t))
+                submit_menu.addAction(act)
+
         if not menu.isEmpty():
             menu.exec(self.mapToGlobal(pos))
+
+    def _submit_review(self, project_path, task):
+        """Same dialog the DCC panels use (no playblast here — that needs the DCC)."""
+        from core.dcc.review_submit_qt import open_submit_dialog
+        open_submit_dialog(project_path, task["id"], None, parent=self.window(), source="Hub")
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:

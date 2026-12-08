@@ -1,4 +1,4 @@
-"""One-time installer: make CGPipeline load automatically every time Maya starts.
+"""One-time installer: make MuffinPipeline load automatically every time Maya starts.
 
 Run once with any Python:
 
@@ -6,7 +6,7 @@ Run once with any Python:
 
 It writes a small, self-contained bootstrap block into Maya's persistent
 userSetup.py (in the version-independent Maya scripts folder). After this, the
-CGPipeline shelf + panel load on every Maya launch — no manual import needed,
+MuffinPipeline shelf + panel load on every Maya launch — no manual import needed,
 and no need to launch Maya through the dashboard.
 
 Safe to re-run: it replaces its own block between markers and leaves the rest of
@@ -16,8 +16,16 @@ import os
 import sys
 import platform
 
-START = "# >>> CGPIPELINE BOOTSTRAP"
-END = "# <<< CGPIPELINE BOOTSTRAP <<<"
+START = "# >>> MUFFINPIPELINE BOOTSTRAP"
+END = "# <<< MUFFINPIPELINE BOOTSTRAP <<<"
+
+# This tool used to be called CGPipeline. Its bootstrap block imports
+# cgpipeline_maya, which no longer exists, so leaving it behind means a warning
+# on every Maya launch — strip it too. Same for the shelf Maya saved under the
+# old name: it would show a second tab whose buttons import the dead module.
+LEGACY_START = "# >>> CGPIPELINE BOOTSTRAP"
+LEGACY_END = "# <<< CGPIPELINE BOOTSTRAP <<<"
+LEGACY_SHELVES = ("shelf_CGPipeline.mel", "shelf_CGPipeline.mel.deleted")
 
 
 def maya_app_dir():
@@ -48,10 +56,10 @@ def build_block(dcc_dir):
         "    if not _cgp_cmds.about(batch=True):\n"
         "        def _cgp_boot():\n"
         "            try:\n"
-        "                import cgpipeline_maya\n"
-        "                cgpipeline_maya.initialize()\n"
+        "                import muffinpipeline_maya\n"
+        "                muffinpipeline_maya.initialize()\n"
         "            except Exception as _cgp_e:\n"
-        "                _cgp_cmds.warning('CGPipeline bootstrap failed: ' + str(_cgp_e))\n"
+        "                _cgp_cmds.warning('MuffinPipeline bootstrap failed: ' + str(_cgp_e))\n"
         "        _cgp_mu.executeDeferred(_cgp_boot)\n"
         "except Exception:\n"
         "    pass\n"
@@ -59,17 +67,40 @@ def build_block(dcc_dir):
     )
 
 
-def strip_existing(text):
-    """Remove any previously-installed CGPIPELINE block, leaving the rest intact."""
-    start_i = text.find(START)
+def _strip_block(text, start, end):
+    start_i = text.find(start)
     if start_i == -1:
         return text
-    end_i = text.find(END, start_i)
+    end_i = text.find(end, start_i)
     if end_i == -1:
         # Malformed (no end marker) — drop from the start marker onward.
         return text[:start_i].rstrip() + "\n"
-    end_i += len(END)
+    end_i += len(end)
     return (text[:start_i] + text[end_i:]).strip() + "\n"
+
+
+def strip_existing(text):
+    """Remove our bootstrap block — the current one AND the old CGPipeline one —
+    leaving the rest of userSetup.py untouched."""
+    text = _strip_block(text, START, END)
+    return _strip_block(text, LEGACY_START, LEGACY_END)
+
+
+def remove_legacy_shelves(app_dir):
+    """Delete shelves Maya saved under the old CGPipeline name."""
+    import glob
+
+    removed = []
+    for shelves in glob.glob(os.path.join(app_dir, "*", "prefs", "shelves")):
+        for name in LEGACY_SHELVES:
+            stale = os.path.join(shelves, name)
+            if os.path.isfile(stale):
+                try:
+                    os.remove(stale)
+                    removed.append(stale)
+                except OSError as exc:
+                    print("  ! could not remove " + stale + ": " + str(exc))
+    return removed
 
 
 def main():
@@ -95,11 +126,14 @@ def main():
     with open(user_setup, "w", encoding="utf-8") as f:
         f.write(new_content)
 
-    print("CGPipeline installed for Maya.")
+    for stale in remove_legacy_shelves(maya_app_dir()):
+        print("  Removed old   : " + stale)
+
+    print("MuffinPipeline installed for Maya.")
     print("  Plugin folder : " + dcc_dir)
     print("  userSetup.py  : " + user_setup)
     print("")
-    print("Restart Maya. The CGPipeline shelf loads automatically; click its")
+    print("Restart Maya. The MuffinPipeline shelf loads automatically; click its")
     print("'Panel' button (or open a task from the dashboard) to show the panel.")
     return 0
 

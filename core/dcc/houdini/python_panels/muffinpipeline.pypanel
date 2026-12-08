@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pythonPanelDocument>
+  <!-- MuffinPipeline panel. Discovered because this folder's parent is on HOUDINI_PATH.
+       createInterface() builds the PySide panel from the integration module. -->
+  <interface name="muffinpipeline" label="MuffinPipeline" icon="MISC_python" showNetworkNavigationBar="false" help_url="">
+    <script><![CDATA[
+import os, sys
+
+def createInterface():
+    # Make the integration module importable even if PYTHONPATH wasn't injected
+    # (e.g. a persistent install that only set HOUDINI_PATH): this .pypanel lives at
+    # <pkg>/python_panels/muffinpipeline.pypanel, so <pkg> is two levels up.
+    pkg_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) \
+        if "__file__" in globals() else None
+    if pkg_dir and pkg_dir not in sys.path:
+        sys.path.append(pkg_dir)
+    import muffinpipeline_houdini
+    return muffinpipeline_houdini.create_panel_widget()
+]]></script>
+    <includeInPaneTabMenu menu_position="300" create_separator="false"/>
+    <includeInToolbarMenu menu_position="300" create_separator="false"/>
+  </interface>
+</pythonPanelDocument>

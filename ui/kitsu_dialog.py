@@ -9,7 +9,7 @@ from core.kitsu import KitsuManager
 
 
 class KitsuDialog(QDialog):
-    """Connect to a Kitsu server and sync its projects into the CGPipeline hub."""
+    """Connect to a Kitsu server and sync its projects into the MuffinPipeline hub."""
 
     imported = Signal()  # emitted after a successful sync so the hub can refresh
 
@@ -21,18 +21,6 @@ class KitsuDialog(QDialog):
 
         self.setWindowTitle("Kitsu Production Tracker")
         self.setMinimumWidth(480)
-        self.setStyleSheet("""
-            QDialog { background-color: #1E1E1E; }
-            QLabel { color: #BBB; }
-            QLineEdit { background-color: #2D2D2D; border: 1px solid #3D3D3D; color: white; padding: 8px; border-radius: 4px; }
-            QCheckBox { color: #BBB; }
-            QPushButton { background-color: #444; color: white; border: none; padding: 8px 15px; border-radius: 4px; }
-            QPushButton:hover { background-color: #555; }
-            QPushButton:disabled { background-color: #2A2A2A; color: #666; }
-            #PrimaryBtn { background-color: #0078D4; font-weight: bold; }
-            #PrimaryBtn:hover { background-color: #1086E0; }
-            #ConnectedCard { background-color: #15301A; border: 1px solid #2c5a34; border-radius: 6px; }
-        """)
         self.setup_ui()
         self._prefill()
 
@@ -47,7 +35,7 @@ class KitsuDialog(QDialog):
                 "Install it, then reopen this dialog:\n"
                 "    pip install gazu"
             )
-            warn.setStyleSheet("color: #E0A030; padding: 10px; border: 1px solid #5a4a20; border-radius: 4px;")
+            warn.setStyleSheet("color: #FFC06B; background: #2B2113; padding: 10px; border: 1px solid #5A4520; border-radius: 8px;")
             warn.setWordWrap(True)
             self.layout.addWidget(warn)
             close_btn = QPushButton("Close")
@@ -85,7 +73,7 @@ class KitsuDialog(QDialog):
         form.addRow(self.connect_btn)
 
         self.status_label = QLabel("Not connected.")
-        self.status_label.setStyleSheet("color: #888; font-size: 11px;")
+        self.status_label.setStyleSheet("color: #8A909B; font-size: 11px;")
         self.status_label.setWordWrap(True)
         form.addRow(self.status_label)
 
@@ -102,16 +90,16 @@ class KitsuDialog(QDialog):
         card.setObjectName("ConnectedCard")
         cv = QVBoxLayout(card)
         self.user_label = QLabel("Connected")
-        self.user_label.setStyleSheet("color: #FFFFFF; font-weight: bold; font-size: 14px;")
+        self.user_label.setStyleSheet("font-weight: 700; font-size: 14px;")
         self.host_label = QLabel("")
-        self.host_label.setStyleSheet("color: #9cc79f; font-size: 11px;")
+        self.host_label.setStyleSheet("color: #6FE3D2; font-size: 11px;")
         self.host_label.setWordWrap(True)
         cv.addWidget(self.user_label)
         cv.addWidget(self.host_label)
         v.addWidget(card)
 
         self.dest_label = QLabel()
-        self.dest_label.setStyleSheet("color: #888; font-size: 11px;")
+        self.dest_label.setStyleSheet("color: #8A909B; font-size: 11px;")
         self.dest_label.setWordWrap(True)
         v.addWidget(self.dest_label)
 
@@ -121,7 +109,7 @@ class KitsuDialog(QDialog):
         v.addWidget(self.sync_btn)
 
         self.summary_label = QLabel("")
-        self.summary_label.setStyleSheet("color: #BBB; font-size: 11px;")
+        self.summary_label.setStyleSheet("color: #B4B9C2; font-size: 11px;")
         self.summary_label.setWordWrap(True)
         v.addWidget(self.summary_label)
 
@@ -185,7 +173,7 @@ class KitsuDialog(QDialog):
         password = self.pass_edit.text()
         if not (host and email and password):
             if not silent:
-                self.status_label.setStyleSheet("color: #E06060; font-size: 11px;")
+                self.status_label.setStyleSheet("color: #FF8A8A; font-size: 11px;")
                 self.status_label.setText("Enter host, email, and password.")
             return False
 
@@ -197,7 +185,7 @@ class KitsuDialog(QDialog):
             QApplication.restoreOverrideCursor()
 
         if not ok:
-            self.status_label.setStyleSheet("color: #E06060; font-size: 11px;")
+            self.status_label.setStyleSheet("color: #FF8A8A; font-size: 11px;")
             self.status_label.setText(msg)
             return False
 
@@ -208,7 +196,7 @@ class KitsuDialog(QDialog):
         self.auth.settings["kitsu_pass"] = password if self.remember_chk.isChecked() else ""
         self.auth.save()
 
-        self.status_label.setStyleSheet("color: #888; font-size: 11px;")
+        self.status_label.setStyleSheet("color: #8A909B; font-size: 11px;")
         self.status_label.setText("Not connected.")
         self._show_state()
         return True

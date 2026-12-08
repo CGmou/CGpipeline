@@ -1,6 +1,12 @@
-# CGPipeline dependencies
+# MuffinPipeline dependencies
 PySide6>=6.5
+numpy
+opencv-python          # review player: movies, image I/O, thumbnails
 
-# Optional: Kitsu (CGWire) production-tracker integration.
-# Only needed if you use the Kitsu menu; the app runs without it.
-gazu>=0.10
+# Optional
+gazu>=0.10             # Kitsu (CGWire) integration; the app runs without it
+# OpenImageIO          # best EXR decoding in the review player (falls back to OpenEXR / imageio)
+# OpenEXR
+# opentimelineio       # import .otio / FCP XML edits (EDL import works without it)
+
+# External tool: ffmpeg on PATH (review movies, burn-ins, delivery encodes)

@@ -7,14 +7,6 @@ class ProjectRootDialog(QDialog):
         self.auth = auth_manager
         self.setWindowTitle("Project Storage Settings")
         self.setMinimumWidth(400)
-        self.setStyleSheet("""
-            QDialog { background-color: #1E1E1E; }
-            QLabel { color: #BBB; }
-            QLineEdit { background-color: #2D2D2D; border: 1px solid #3D3D3D; color: white; padding: 8px; border-radius: 4px; }
-            QPushButton { background-color: #444; color: white; border: none; padding: 8px 15px; border-radius: 4px; }
-            QPushButton:hover { background-color: #555; }
-            #SaveBtn { background-color: #0078D4; font-weight: bold; }
-        """)
         self.setup_ui()
 
     def setup_ui(self):
@@ -57,14 +49,6 @@ class DCCPathsDialog(QDialog):
         self.auth = auth_manager
         self.setWindowTitle("DCC Path Settings")
         self.setMinimumWidth(500)
-        self.setStyleSheet("""
-            QDialog { background-color: #1E1E1E; }
-            QLabel { color: #BBB; }
-            QLineEdit { background-color: #2D2D2D; border: 1px solid #3D3D3D; color: white; padding: 8px; border-radius: 4px; }
-            QPushButton { background-color: #444; color: white; border: none; padding: 8px 15px; border-radius: 4px; }
-            QPushButton:hover { background-color: #555; }
-            #SaveBtn { background-color: #0078D4; font-weight: bold; }
-        """)
 
         self.paths = self.auth.dcc_paths
         self.setup_ui()
@@ -76,7 +60,7 @@ class DCCPathsDialog(QDialog):
         layout.addWidget(QLabel("DCC EXECUTABLES"))
         dcc_form = QFormLayout()
         self.edits = {}
-        for dcc in ["Maya", "Blender", "Houdini"]:
+        for dcc in ["Maya", "Blender", "Houdini", "Nuke"]:
             row = QHBoxLayout()
             edit = QLineEdit(self.paths.get(dcc, ""))
             self.edits[dcc] = edit
@@ -85,7 +69,17 @@ class DCCPathsDialog(QDialog):
             row.addWidget(edit)
             row.addWidget(btn)
             dcc_form.addRow(f"{dcc} Path:", row)
+        # Nuke's licence mode is a launch flag (same exe for Nuke / NukeX / Non-commercial).
+        self.nuke_args = QLineEdit((self.auth.settings.get("dcc_args") or {}).get("Nuke", ""))
+        self.nuke_args.setPlaceholderText("e.g. --nukex   or   --nc (non-commercial)   or   --indie")
+        dcc_form.addRow("Nuke flags:", self.nuke_args)
         layout.addLayout(dcc_form)
+
+        detect_btn = QPushButton("Auto-detect")
+        detect_btn.setToolTip("Scan the standard install folders and fill these "
+                              "paths in — review them before saving")
+        detect_btn.clicked.connect(self.autodetect)
+        layout.addWidget(detect_btn)
 
         layout.addStretch()
 
@@ -94,6 +88,42 @@ class DCCPathsDialog(QDialog):
         save_btn.setFixedHeight(40)
         save_btn.clicked.connect(self.save)
         layout.addWidget(save_btn)
+
+    def autodetect(self):
+        """Fill every path from the standard install folders in one click,
+        asking which version to use when several are installed."""
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+        from core import autodetect
+
+        found = autodetect.detect_all()
+        filled = []
+        for dcc, candidates in found.items():
+            if not candidates or dcc not in self.edits:
+                continue
+            if len(candidates) == 1:
+                path = candidates[0][1]
+            else:
+                versions = [v for v, _ in candidates]
+                version, ok = QInputDialog.getItem(
+                    self, f"{dcc} version",
+                    f"Several {dcc} versions found — pick one:", versions, 0, False)
+                if not ok:
+                    continue
+                path = dict(candidates)[version]
+            self.edits[dcc].setText(path)
+            filled.append(dcc)
+
+        if filled:
+            QMessageBox.information(
+                self, "Auto-detect",
+                "Filled in: " + ", ".join(filled) + ".\n\nReview the paths and "
+                "click SAVE DCC PATHS.")
+        else:
+            QMessageBox.information(
+                self, "Auto-detect",
+                "No DCC installs were found in the standard locations.\n"
+                "Use the Browse buttons to set them manually.")
 
     def browse(self, dcc, edit):
         import platform
@@ -111,5 +141,8 @@ class DCCPathsDialog(QDialog):
     def save(self):
         new_paths = {d: e.text() for d, e in self.edits.items()}
         self.auth.dcc_paths = new_paths
+        args = dict(self.auth.settings.get("dcc_args") or {})
+        args["Nuke"] = self.nuke_args.text().strip()
+        self.auth.settings["dcc_args"] = args
         self.auth.save_settings(self.auth.settings.get("last_user", ""), self.auth.settings.get("last_pass", ""), self.auth.settings.get("remember", False))
         self.accept()

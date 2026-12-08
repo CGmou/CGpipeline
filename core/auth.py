@@ -110,8 +110,9 @@ class AuthManager:
             "last_pass": "",
             "remember": False,
             "project_root": "",
-            "dcc_paths_win": {"Maya": "", "Blender": "", "Houdini": ""},
-            "dcc_paths_mac": {"Maya": "", "Blender": "", "Houdini": ""},
+            "dcc_paths_win": {"Maya": "", "Blender": "", "Houdini": "", "Nuke": ""},
+            "dcc_paths_mac": {"Maya": "", "Blender": "", "Houdini": "", "Nuke": ""},
+            "dcc_args": {"Nuke": ""},
             "kitsu_host": "",
             "kitsu_email": "",
             "kitsu_pass": "",
@@ -173,6 +174,10 @@ class AuthManager:
     def save_active_project(self, project_path):
         try:
             self.settings["active_project_path"] = project_path
+            # per user too, so the next person to log in doesn't land in someone else's project
+            name = (self.current_user or {}).get("username")
+            if name:
+                self.settings.setdefault("active_project_by_user", {})[name] = project_path
             with open(self.settings_file, "w") as f:
                 json.dump(self.settings, f, indent=4)
         except: pass
@@ -188,4 +193,46 @@ class AuthManager:
 
     def is_admin(self):
         return self.current_user and self.current_user.get("role") == "admin"
+
+    # ---- roles (core/constants.py) ------------------------------------------------
+    @property
+    def role(self):
+        return (self.current_user or {}).get("role", "")
+
+    def can_manage(self):
+        """See / create / edit all tasks and set any status (managers)."""
+        from .constants import can_manage
+        return bool(self.current_user) and can_manage(self.role)
+
+    def can_review(self):
+        from .constants import can_review
+        return bool(self.current_user) and can_review(self.role)
+
+    # ---- teams ----------------------------------------------------------------
+    def teams(self):
+        """Studio team names (settings.json "teams", defaulting to DEFAULT_TEAMS)."""
+        from .constants import DEFAULT_TEAMS
+        t = self.settings.get("teams")
+        return list(t) if t else list(DEFAULT_TEAMS)
+
+    def add_team(self, name):
+        name = (name or "").strip()
+        teams = self.teams()
+        if not name or name in teams:
+            return False
+        self.settings["teams"] = teams + [name]
+        self.save()
+        return True
+
+    def remove_team(self, name):
+        teams = self.teams()
+        if name not in teams:
+            return False
+        self.settings["teams"] = [t for t in teams if t != name]
+        for u in self.users:
+            if name in (u.get("teams") or []):
+                u["teams"] = [t for t in u["teams"] if t != name]
+        self.save_users()
+        self.save()
+        return True
 

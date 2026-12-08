@@ -45,7 +45,7 @@ def get_latest_version(folder_path):
     latest_file = None
     
     # 1. Try to find by version pattern
-    dcc_extensions = ['.blend', '.ma', '.mb', '.hip', '.hipnc', '.hiplc']
+    dcc_extensions = ['.blend', '.ma', '.mb', '.hip', '.hipnc', '.hiplc', '.nk']
     
     for f in files:
         # Avoid Blender backup files like .blend1, .blend2
@@ -63,7 +63,7 @@ def get_latest_version(folder_path):
         return latest_v, latest_file
 
     # 2. Fallback: Find any recognized DCC file
-    dcc_extensions = ['.blend', '.ma', '.mb', '.hip', '.hipnc', '.hiplc']
+    dcc_extensions = ['.blend', '.ma', '.mb', '.hip', '.hipnc', '.hiplc', '.nk']
     dcc_files = [f for f in files if os.path.splitext(f)[1].lower() in dcc_extensions]
     
     if dcc_files:

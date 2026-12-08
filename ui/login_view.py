@@ -12,42 +12,88 @@ class LoginView(QWidget):
         self.setup_ui()
 
     def setup_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignCenter)
-        self.container = QWidget()
-        self.container.setFixedWidth(350)
-        self.container.setStyleSheet("background-color: #1E1E1E; border-radius: 10px; padding: 30px;")
+        """Graphite sign-in: just the form, in a small card in the middle of the window."""
+        from ui import theme
+        from PySide6.QtWidgets import QFrame
+        root = QVBoxLayout(self)
+        root.setAlignment(Qt.AlignCenter)
+        self.container = QFrame()
+        self.container.setObjectName("Card")
+        self.container.setFixedWidth(400)
         c_layout = QVBoxLayout(self.container)
-        title = QLabel("CGPipeline")
-        title.setStyleSheet("font-size: 28px; font-weight: bold; color: #0078D4; margin-bottom: 20px;")
-        title.setAlignment(Qt.AlignCenter)
-        c_layout.addWidget(title)
+        c_layout.setContentsMargins(32, 30, 32, 28)
+        c_layout.setSpacing(14)
+        logo = QHBoxLayout()
+        logo.setSpacing(12)
+        mark = QLabel()
+        pm = theme.app_pixmap(52)
+        if pm.isNull():
+            mark.setText("M")
+            mark.setFixedSize(40, 40)
+            mark.setAlignment(Qt.AlignCenter)
+            mark.setStyleSheet(f"background: {theme.AMBER}; color: {theme.AMBER_INK}; border-radius: 10px; font-weight: 700; font-size: 19px;")
+        else:
+            mark.setPixmap(pm)
+        logo.addWidget(mark)
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        n1 = QLabel("Muffin Pipeline")
+        n1.setStyleSheet("font-weight: 700; font-size: 20px; background: transparent;")
+        names.addWidget(n1)
+        sub = theme.label("Sign in with your studio account", "muted")
+        sub.setStyleSheet("background: transparent;")
+        names.addWidget(sub)
+        logo.addLayout(names, 1)
+        c_layout.addLayout(logo)
+        c_layout.addSpacing(6)
+
+        def field(caption, w):
+            box = QVBoxLayout()
+            box.setSpacing(6)
+            cap = QLabel(caption)
+            cap.setStyleSheet(f"color: {theme.TEXT2}; font-size: 12px; font-weight: 500;")
+            box.addWidget(cap)
+            w.setMinimumHeight(30)
+            box.addWidget(w)
+            c_layout.addLayout(box)
+
         self.user_edit = QLineEdit()
         self.user_edit.setPlaceholderText("Username")
         self.user_edit.setText(self.auth.settings.get("last_user", ""))
-        self.user_edit.setStyleSheet("background-color: #2D2D2D; border: 1px solid #3D3D3D; color: white; padding: 12px; border-radius: 5px;")
-        c_layout.addWidget(self.user_edit)
+        field("Username", self.user_edit)
         self.pass_edit = QLineEdit()
         self.pass_edit.setPlaceholderText("Password")
         self.pass_edit.setEchoMode(QLineEdit.Password)
         self.pass_edit.setText(self.auth.settings.get("last_pass", ""))
-        self.pass_edit.setStyleSheet("background-color: #2D2D2D; border: 1px solid #3D3D3D; color: white; padding: 12px; border-radius: 5px; margin-top: 10px;")
-        c_layout.addWidget(self.pass_edit)
-        self.remember_check = QCheckBox("Remember Me")
+        self.pass_edit.returnPressed.connect(self.on_login)
+        field("Password", self.pass_edit)
+        self.remember_check = QCheckBox("Keep me signed in")
         self.remember_check.setChecked(self.auth.settings.get("remember", False))
-        self.remember_check.setStyleSheet("color: #AAA; margin-top: 10px;")
         c_layout.addWidget(self.remember_check)
-        self.login_btn = QPushButton("LOGIN")
-        self.login_btn.setStyleSheet("background-color: #0078D4; color: white; border: none; padding: 12px; border-radius: 5px; font-weight: bold; margin-top: 20px;")
+        self.login_btn = theme.button("Sign in", "primary")
+        self.login_btn.setMinimumHeight(44)
         self.login_btn.clicked.connect(self.on_login)
         c_layout.addWidget(self.login_btn)
-
-        self.kitsu_btn = QPushButton("LOGIN WITH KITSU")
-        self.kitsu_btn.setStyleSheet("background-color: #2D2D2D; color: #DDD; border: 1px solid #00B8A9; padding: 12px; border-radius: 5px; font-weight: bold; margin-top: 10px;")
+        orrow = QHBoxLayout()
+        l1, l2 = QFrame(), QFrame()
+        for ln in (l1, l2):
+            ln.setFixedHeight(1)
+            ln.setStyleSheet(f"background: {theme.LINE_SOFT};")
+        orrow.addWidget(l1, 1)
+        orrow.addWidget(theme.label("or", "muted"))
+        orrow.addWidget(l2, 1)
+        c_layout.addLayout(orrow)
+        self.kitsu_btn = QPushButton("Sign in with Kitsu")
+        self.kitsu_btn.setMinimumHeight(44)
+        self.kitsu_btn.setStyleSheet(f"QPushButton {{ background: #102523; color: {theme.TEAL_FG}; border: 1px solid #1F5E56; "
+                                     f"font-weight: 600; font-size: 14px; }} QPushButton:hover {{ background: #15302D; }}")
         self.kitsu_btn.clicked.connect(self.on_kitsu_login)
         c_layout.addWidget(self.kitsu_btn)
-
-        layout.addWidget(self.container)
+        root.addWidget(self.container)
+        ver = theme.label("v0.0.1", "mono")
+        ver.setAlignment(Qt.AlignCenter)
+        ver.setStyleSheet(f"color: {theme.MUTED}; margin-top: 10px;")
+        root.addWidget(ver)
 
     def on_kitsu_login(self):
         from core.kitsu import KitsuManager
@@ -58,13 +104,6 @@ class LoginView(QWidget):
         dlg = QDialog(self)
         dlg.setWindowTitle("Login with Kitsu")
         dlg.setMinimumWidth(380)
-        dlg.setStyleSheet("""
-            QDialog { background-color: #1E1E1E; }
-            QLabel { color: #BBB; }
-            QLineEdit { background-color: #2D2D2D; border: 1px solid #3D3D3D; color: white; padding: 8px; border-radius: 4px; }
-            QCheckBox { color: #BBB; }
-            QPushButton { background-color: #00B8A9; color: white; border: none; padding: 8px 15px; border-radius: 4px; font-weight: bold; }
-        """)
         form = QFormLayout(dlg)
         s = self.auth.settings
         host_e = QLineEdit(s.get("kitsu_host", "")); host_e.setPlaceholderText("https://your-studio.cg-wire.com")
@@ -81,7 +120,8 @@ class LoginView(QWidget):
         status.setStyleSheet("color: #888; font-size: 11px;")
         status.setWordWrap(True)
         form.addRow(status)
-        connect_btn = QPushButton("Connect & Login")
+        connect_btn = QPushButton("Connect & sign in")
+        connect_btn.setProperty("variant", "primary")
         form.addRow(connect_btn)
 
         def do_connect():
