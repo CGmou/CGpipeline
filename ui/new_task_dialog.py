@@ -68,7 +68,6 @@ class NewTaskDialog(QDialog):
         self.name_stack = QStackedWidget()
         
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("e.g. Hero_Robot")
         self.name_stack.addWidget(self.name_edit)
         
         shot_name_widget = QWidget()
@@ -124,10 +123,6 @@ class NewTaskDialog(QDialog):
         self.frame_label.setVisible(False)
         self.frame_widget.setVisible(False)
         from core.constants import SINGLE_FRAME
-        self.single_frame_note = QLabel(f"Asset tasks (model / texture / rig / lookdev) are a single "
-                                        f"frame: {SINGLE_FRAME}.")
-        self.single_frame_note.setStyleSheet("color: #8A909B; font-size: 11px;")
-        self.details_layout.addRow("", self.single_frame_note)
 
         self.assign_combo = QComboBox()
         self.assign_combo.addItems([u["username"] for u in self.auth.users])
@@ -250,7 +245,6 @@ class NewTaskDialog(QDialog):
         self.name_label.setText("Name:" if is_asset else "Shot Name:")
         self.frame_label.setVisible(not is_asset)
         self.frame_widget.setVisible(not is_asset)
-        self.single_frame_note.setVisible(is_asset)
 
         self.update_task_types()
         self.select_all_btn.setText("SELECT ALL")

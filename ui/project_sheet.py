@@ -99,6 +99,11 @@ class ProjectSheet(QWidget):
         self.tree.setIndentation(18)
         self.tree.setUniformRowHeights(True)
         self.tree.itemDoubleClicked.connect(self.on_item_double_clicked)
+        # select several tasks (Ctrl / Shift) and right-click > Assign to
+        from PySide6.QtWidgets import QAbstractItemView
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._context_menu)
         self.refresh_btn.clicked.connect(lambda: self.refresh(is_admin=self.is_admin))
         self.expand_btn.clicked.connect(self.tree.expandAll)
         self.collapse_btn.clicked.connect(self.tree.collapseAll)
@@ -159,15 +164,14 @@ class ProjectSheet(QWidget):
         fs, fe = t.get("frame_start"), t.get("frame_end")
         f_range = "-" if fs is None else (str(fs) if fs == fe else f"{fs}-{fe}")
         date_val = t.get("updated_at", "-") if t.get("status") != DEFAULT_STATUS else "-"
-        who = t.get("assigned_to", "-")
+        who = t.get("assigned_to") or "-"
         item = QTreeWidgetItem(parent, [str(t.get("type")), "", t.get("status", DEFAULT_STATUS),
                                         t.get("priority", "Normal"), who, f_range, date_val])
         item.setData(0, Qt.UserRole, t.get("id"))
+        item.setData(COL_ASSIGNED, Qt.UserRole, who)
         team = self._team_of(who)
-        if team:
+        if team:   # just the name in the column; the team on hover
             item.setToolTip(COL_ASSIGNED, f"{who} · {team}")
-            item.setText(COL_ASSIGNED, f"{who}  ·  {team}")
-            item.setData(COL_ASSIGNED, Qt.UserRole, who)
         item.setForeground(COL_PRIORITY, QBrush(theme.qc(PRIORITY_COLORS.get(t.get("priority", "Normal"), theme.MUTED))))
         item.setFont(COL_RANGE, theme.mono_font(12))
         item.setForeground(COL_RANGE, QBrush(theme.qc(theme.TEXT2)))
@@ -247,6 +251,37 @@ class ProjectSheet(QWidget):
         if self.search.text():
             self._apply_filter(self.search.text())
 
+    def _selected_task_ids(self):
+        ids = []
+        for it in self.tree.selectedItems():
+            tid = it.data(0, Qt.UserRole)
+            if tid and tid not in ids:
+                ids.append(tid)
+        return ids
+
+    def _context_menu(self, pos):
+        if not self.is_admin:
+            return
+        item = self.tree.itemAt(pos)
+        if item is not None and item.data(0, Qt.UserRole) and not item.isSelected():
+            self.tree.clearSelection()
+            item.setSelected(True)
+        ids = self._selected_task_ids()
+        assign = getattr(self, "assign_callback", None)
+        people = getattr(self, "people", None) or []
+        if not ids or not assign or not people:
+            return
+        from PySide6.QtWidgets import QMenu
+        from ui.assign_menu import fill_assign_menu
+        tasks = [t for t in self.registry.tasks if t["id"] in ids]
+        current = {t.get("assigned_to") or "" for t in tasks}
+        menu = QMenu(self)
+        sub = QMenu(f"Assign to  ({len(ids)} task{'s' if len(ids) != 1 else ''})", menu)
+        menu.addMenu(sub)
+        fill_assign_menu(sub, people, current.pop() if len(current) == 1 else None,
+                         lambda name: assign(ids, name))
+        menu.exec(self.tree.viewport().mapToGlobal(pos))
+
     def on_item_double_clicked(self, item, column):
         task_id = item.data(0, Qt.UserRole)
         if not task_id or not self.is_admin:
@@ -281,8 +316,12 @@ class ProjectSheet(QWidget):
                                            names.index(current) if current in names else 0, False)
             val = names[labels.index(val)] if ok and val in labels else None
             if ok and val:
-                self.registry.update_task(task_id, assigned_to=val)
-                self.refresh(is_admin=True)
+                assign = getattr(self, "assign_callback", None)
+                if assign:   # workspace: notifies the artist and gives them the project
+                    assign([task_id], val)
+                else:
+                    self.registry.update_task(task_id, assigned_to=val)
+                    self.refresh(is_admin=True)
         elif column == 5 and task.get("category") == "Shots": # Range
             current = item.text(column)
             val, ok = QInputDialog.getText(self, "Quick Edit Range", "Enter Frame Range (e.g. 1001-1100):", text=current)

@@ -15,6 +15,7 @@ class LoginView(QWidget):
         """Graphite sign-in: just the form, in a small card in the middle of the window."""
         from ui import theme
         from PySide6.QtWidgets import QFrame
+        self._frame_cls = QFrame
         root = QVBoxLayout(self)
         root.setAlignment(Qt.AlignCenter)
         self.container = QFrame()
@@ -45,6 +46,28 @@ class LoginView(QWidget):
         names.addWidget(sub)
         logo.addLayout(names, 1)
         c_layout.addLayout(logo)
+
+        # Studio folder (project root on the NAS): where the shared users live.
+        self.studio_box = QFrame()
+        self.studio_box.setObjectName("StudioBox")
+        sb = QVBoxLayout(self.studio_box)
+        sb.setContentsMargins(12, 10, 12, 10)
+        sb.setSpacing(6)
+        self.studio_lbl = QLabel()
+        self.studio_lbl.setWordWrap(True)
+        self.studio_lbl.setTextFormat(Qt.RichText)
+        sb.addWidget(self.studio_lbl)
+        srow = QHBoxLayout()
+        srow.setSpacing(6)
+        self.studio_pick = theme.button("Choose studio folder…", "secondary")
+        self.studio_pick.clicked.connect(self.on_pick_studio)
+        self.studio_retry = theme.button("Retry", "quiet")
+        self.studio_retry.clicked.connect(self.refresh_studio)
+        srow.addWidget(self.studio_pick)
+        srow.addWidget(self.studio_retry)
+        srow.addStretch()
+        sb.addLayout(srow)
+        c_layout.addWidget(self.studio_box)
         c_layout.addSpacing(6)
 
         def field(caption, w):
@@ -89,8 +112,10 @@ class LoginView(QWidget):
                                      f"font-weight: 600; font-size: 14px; }} QPushButton:hover {{ background: #15302D; }}")
         self.kitsu_btn.clicked.connect(self.on_kitsu_login)
         c_layout.addWidget(self.kitsu_btn)
+        self.refresh_studio()
         root.addWidget(self.container)
-        ver = theme.label("v0.0.1", "mono")
+        from core.constants import APP_VERSION
+        ver = theme.label(f"v{APP_VERSION}", "mono")
         ver.setAlignment(Qt.AlignCenter)
         ver.setStyleSheet(f"color: {theme.MUTED}; margin-top: 10px;")
         root.addWidget(ver)
@@ -152,6 +177,57 @@ class LoginView(QWidget):
         connect_btn.clicked.connect(do_connect)
         pass_e.returnPressed.connect(do_connect)
         dlg.exec()
+
+    def refresh_studio(self):
+        """Show where users come from; offer to pick the studio folder on a new PC, or when the
+        NAS can't be reached (artists can't repoint a working one: that's an admin setting)."""
+        from ui import theme
+        self.auth.reload()
+        state = self.auth.studio_state()
+        full = self.auth.project_root
+        # long UNC / NAS paths don't wrap: shorten in the middle, full path on hover
+        root = self.studio_lbl.fontMetrics().elidedText(full, Qt.ElideMiddle, 300)
+        self.studio_lbl.setToolTip(full)
+        if state == "shared":
+            n = len(self.auth.users)
+            self.studio_lbl.setText(f"<span style='color:{theme.GREEN}'>●</span> Studio folder "
+                                    f"<b>{root}</b><br><span style='color:{theme.MUTED}'>{n} user{'s' if n != 1 else ''} "
+                                    f"shared by every PC</span>")
+            self.studio_box.setStyleSheet(f"QFrame#StudioBox {{ background: {theme.RAISED}; border-radius: 8px; }}")
+            self.studio_pick.hide()
+            self.studio_retry.hide()
+            self.studio_box.setVisible(False)   # all good: nothing to show
+        elif state == "unreachable":
+            self.studio_lbl.setText(f"<span style='color:#FF9A80'>●</span> Can't reach the studio folder "
+                                    f"<b>{root}</b>.<br><span style='color:{theme.TEXT2}'>Check the network or NAS, "
+                                    f"then Retry. Users are kept there, so sign-in waits until it's back.</span>")
+            self.studio_box.setStyleSheet("QFrame#StudioBox { background: #2A1611; border: 1px solid #5A2A1E; "
+                                          "border-radius: 8px; }")
+            self.studio_pick.show()
+            self.studio_retry.show()
+            self.studio_box.setVisible(True)
+        else:
+            self.studio_lbl.setText(f"<span style='color:{theme.AMBER}'>●</span> <b>No studio folder on this PC "
+                                    f"yet.</b><br><span style='color:{theme.TEXT2}'>Pick the shared projects folder on "
+                                    f"your NAS so you sign in with the studio's users. Until then this PC uses its own "
+                                    f"local users.</span>")
+            self.studio_box.setStyleSheet(f"QFrame#StudioBox {{ background: {theme.AMBER_SOFT_BG}; border: 1px solid "
+                                          f"#5A4520; border-radius: 8px; }}")
+            self.studio_pick.show()
+            self.studio_retry.hide()
+            self.studio_box.setVisible(True)
+        blocked = state == "unreachable"
+        for w in (self.login_btn, self.kitsu_btn, self.user_edit, self.pass_edit):
+            w.setEnabled(not blocked)
+
+    def on_pick_studio(self):
+        from PySide6.QtWidgets import QFileDialog
+        path = QFileDialog.getExistingDirectory(self, "Studio folder: the shared projects folder on the NAS",
+                                                self.auth.project_root or "")
+        if not path:
+            return
+        self.auth.set_project_root(path)
+        self.refresh_studio()
 
     def on_login(self):
         u = self.user_edit.text()

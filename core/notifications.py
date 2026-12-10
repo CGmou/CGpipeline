@@ -257,6 +257,8 @@ def describe(event):
     """One-line human text for an event."""
     what = f"{event.get('entity', '?')} · {event.get('task_type', '?')}"
     kind = event.get("kind")
+    if kind == "assigned":
+        return f"{event.get('actor') or 'A supervisor'} assigned you {what}"
     if kind == "comment":
         return f"{event.get('actor') or 'Someone'} commented on {what}: {event.get('note', '')}"
     if kind == "revision":

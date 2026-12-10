@@ -18,15 +18,18 @@ from core import autodetect
 
 # which entries of the Software list matter for each DCC
 RELEVANT = {
-    "Maya": ["Maya", "MtoA", "Arnold", "RenderMan", "Redshift"],
+    "Maya": ["Maya", "MtoA", "RenderMan", "Redshift"],
     "Houdini": ["Houdini", "HtoA", "RenderMan", "Redshift"],
     "Nuke": ["Nuke"],
     "Blender": ["Blender"],
+    "Painter": ["Painter"],
 }
 
 
 def exe_version(dcc, exe_path):
     """Version of a DCC from its install path (that's how they're laid out on disk)."""
+    if dcc == "Painter":   # the install folder carries no version: read the .exe's
+        return autodetect.file_version(exe_path)
     p = (exe_path or "").replace("\\", "/")
     pats = {
         "Houdini": r"Houdini[ _]?(\d+\.\d+\.\d+)",
@@ -65,11 +68,10 @@ def check(dcc, exe_path, software, installed=None):
             if not matches(wanted, found):
                 out.append((k, wanted, found))
             continue
-        if k in ("MtoA", "Arnold") and dcc == "Maya" and real:
+        if k == "MtoA" and dcc == "Maya" and real:
             # the MtoA that loads is the one installed for THIS Maya year
             year = exe_version("Maya", exe_path)
-            found = [m if k == "MtoA" else c for m, c, y in autodetect.detect_mtoa()
-                     if (not year or y == year) and (m if k == "MtoA" else c)]
+            found = [m for m, _c, y in autodetect.detect_mtoa() if (not year or y == year) and m]
         else:
             found = installed.get(k, [])
         if not any(matches(wanted, f) for f in found):

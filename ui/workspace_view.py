@@ -15,9 +15,10 @@ class WorkspaceView(QWidget):
     exit_requested = Signal()
     logout_requested = Signal()
 
-    def __init__(self, project_path, auth_manager):
+    def __init__(self, project_path, auth_manager, project_id=None):
         super().__init__()
         self.project_path = project_path
+        self.project_id = project_id
         self.auth = auth_manager
         self.registry = TaskRegistry(project_path)
         # Per-session only — never persisted, so concurrent users on the same
@@ -49,14 +50,60 @@ class WorkspaceView(QWidget):
         self.dashboard.start_work_requested.connect(self.on_start_new_work)
         self.dashboard.continue_work_requested.connect(self.on_continue_work)
         self.dashboard.status_change_requested.connect(self.on_status_change)
+        self.dashboard.assign_requested.connect(self.assign_tasks)
+        self.project_sheet.assign_callback = self.assign_tasks
         self.dashboard.review_queue_requested.connect(
             lambda: getattr(self.window(), "on_open_review_queue", lambda: None)())
         self.refresh_all()
 
     def refresh_all(self):
         is_admin = self.auth.can_manage()
+        self.dashboard.people = self.project_sheet.people = self.auth.users   # for "Assign to"
         self.dashboard.refresh(is_admin=is_admin)
         self.project_sheet.refresh(is_admin=is_admin)
+
+    def _grant(self, usernames):
+        """Assigned artists get the project on their Projects page (core/auth.grant_projects)."""
+        pid = self.project_id
+        if not pid:
+            try:   # look it up in the studio's project_index.json (next to the project)
+                import json
+                want = os.path.normpath(self.project_path)
+                with open(os.path.join(os.path.dirname(want), "project_index.json"), encoding="utf-8") as f:
+                    pid = next((p.get("id") for p in json.load(f)
+                                if os.path.normpath(p.get("path", "")) == want), None)
+            except Exception:
+                pid = None
+        try:
+            return self.auth.grant_projects(usernames, pid)
+        except Exception as e:
+            print(f"MuffinPipeline: couldn't give project access: {e}")
+            return []
+
+    def assign_tasks(self, task_ids, username):
+        """Quick assign (task card / project sheet "Assign to"): no Edit tasks dialog needed.
+        The artist gets a notification."""
+        if not self.auth.can_manage():
+            QMessageBox.warning(self, "Assign", "Only supervisors, leads and coordinators can assign tasks.")
+            return
+        from core import notifications
+        changed = 0
+        for tid in task_ids:
+            task = next((t for t in self.registry.tasks if t["id"] == tid), None)
+            if not task or (task.get("assigned_to") or "") == username:
+                continue
+            self.registry.update_task(tid, assigned_to=username)
+            changed += 1
+            if username:
+                try:
+                    notifications.add_event(self.project_path, dict(task, assigned_to=username), "assigned",
+                                            self.registry.current_user or "", "artist:" + username,
+                                            project_name=self.registry.project_name)
+                except Exception as e:
+                    print(f"MuffinPipeline: assignment notification failed: {e}")
+        if changed:
+            self._grant([username])
+            self.refresh_all()
 
     def on_status_change(self, task_obj, status):
         """Status picked on a task card. Goes through the review history so it's recorded
@@ -100,6 +147,7 @@ class WorkspaceView(QWidget):
                     if is_single_frame_type(t_type):   # asset-style task: one frame
                         upd["frame_start"] = upd["frame_end"] = SINGLE_FRAME
                     self.registry.update_task(task["id"], **upd)
+            self._grant([data.get("assigned_to")])
             self.refresh_all()
 
     def on_modify_task(self, task_id):
@@ -140,6 +188,7 @@ class WorkspaceView(QWidget):
             data = dialog.get_data()
             for t_data in data["tasks"]:
                 self.registry.update_task(t_data["id"], name=data["name"], thumbnail=data["thumbnail"], status=t_data["status"], priority=t_data["priority"], assigned_to=t_data["assigned_to"])
+            self._grant([t.get("assigned_to") for t in data["tasks"]])
             self.refresh_all()
 
     def on_continue_work(self, task_obj):
@@ -161,6 +210,8 @@ class WorkspaceView(QWidget):
             dcc_name = "Houdini"
         elif ext == ".nk":
             dcc_name = "Nuke"
+        elif ext == ".spp":
+            dcc_name = "Painter"
         else:
             # If extension is unknown, show selector
             self.show_dcc_selector(task_obj)
@@ -213,7 +264,7 @@ class WorkspaceView(QWidget):
 
         row = QHBoxLayout()
         configured = self.auth.dcc_paths or {}
-        for dcc in ("Blender", "Maya", "Houdini", "Nuke"):
+        for dcc in ("Blender", "Maya", "Houdini", "Nuke", "Painter"):
             btn = QPushButton(dcc)
             if not configured.get(dcc):
                 btn.setEnabled(False)
@@ -233,7 +284,20 @@ class WorkspaceView(QWidget):
     def versions_ok(self, dcc_name, dcc_exe):
         """Compare this launch with the project's pinned software versions (project card >
         Software). 'warn' asks; 'block' refuses unless you're an admin."""
-        from core import versioncheck
+        from core import versioncheck, ocio
+        ok, msg = ocio.check(self.registry.data.get("ocio_config"), self.project_path)
+        if not ok and QMessageBox.warning(
+                self, "OCIO config", msg + "\n\nThe DCC would open with its own default colour setup. Launch anyway?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return False
+        bad = ocio.incompatible(self.registry.data.get("ocio_config"), self.project_path, {dcc_name: dcc_exe})
+        if bad and QMessageBox.warning(
+                self, "OCIO config",
+                f"{dcc_name} uses OCIO {bad[0][1]} and can't read this project's OCIO {bad[0][2]} config: it would open "
+                f"with its own default colour setup instead.\n\nPick an OCIO {bad[0][1]} config in the project "
+                f"settings. Launch anyway?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return False
         software = self.registry.data.get("software") or {}
         problems = versioncheck.check(dcc_name, dcc_exe, software)
         if not problems:

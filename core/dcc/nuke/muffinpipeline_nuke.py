@@ -195,7 +195,18 @@ def apply_project_settings():
     except Exception as e:
         _log(f"fps not set: {e}")
     cm = (entry.get("color_management") or "").lower()
-    if "aces" in cm:
+    project_ocio = os.environ.get("CGP_OCIO", "")
+    if project_ocio:   # the project names an OCIO config: use exactly that one
+        try:
+            root["colorManagement"].setValue("OCIO")
+            root["OCIO_config"].setValue("custom")
+            if not project_ocio.startswith("ocio://"):
+                root["customOCIOConfigPath"].setValue(project_ocio.replace("\\", "/"))
+            else:
+                root["customOCIOConfigPath"].setValue(project_ocio)
+        except Exception as e:
+            _log(f"project OCIO config not set ({e})")
+    elif "aces" in cm:
         try:
             root["colorManagement"].setValue("OCIO")
             want = "2.0" if "2.0" in cm else "1.3"

@@ -1,0 +1,6 @@
+# Optional: the studio folder (project root on the NAS) for every PC that runs this copy
+# of MuffinPipeline. Copy this file to studio_root.txt and put the path on one line, e.g.
+#
+#   \\nas\projects
+#
+# Lines starting with # are ignored. See docs/studio-setup.md.

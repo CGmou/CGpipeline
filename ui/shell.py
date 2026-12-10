@@ -1,7 +1,7 @@
 """App shell: the Graphite left sidebar + a content area (design canvas: every screen).
 
 The sidebar replaces the old menu bar and per-screen header buttons:
-Projects · My Tasks · Project Sheet · Review (count) · Playlists; the notification bell and the
+Projects · My Tasks · Project Sheet · Review (count: to review + playlists); the notification bell and the
 dark/light toggle sit in a top bar above the pages,
 then Users & Teams (admin) and Settings, a project switcher at the top and the user chip
 (logout) at the bottom. It only emits signals; main.py decides what each one does.
@@ -75,6 +75,9 @@ def project_thumbnail(project, w, h, radius=8):
     path.addRoundedRect(0, 0, w * 2, h * 2, radius * 2, radius * 2)
     p.setClipPath(path)
     src = (project or {}).get("thumbnail") or ""
+    if not (src and os.path.exists(src)):
+        from core.utils import get_placeholder_thumbnail
+        src = get_placeholder_thumbnail()   # no thumbnail picked: the grey checker
     pm = QPixmap(src) if src and os.path.exists(src) else QPixmap()
     if not pm.isNull():
         pm = pm.scaled(w * 2, h * 2, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
@@ -195,8 +198,7 @@ class Sidebar(QFrame):
                                      ("tasks", "My Tasks", "tasks", None),
                                      ("sheet", "Project Sheet", "sheet", None),
                                      ("review", "Review", "review", ("#2A3A5C", "#A9C2FF")),
-                                     ("playlists", "Playlists", "playlist", None),
-                                     ("tools", "Production", "tools", None)):
+                                     ):
             b = NavButton(key, text, ic, badge)
             b.clicked.connect(lambda _=False, k=key: self.navigate.emit(k))
             if key in ("projects", "tasks", "sheet"):
@@ -311,7 +313,7 @@ class Sidebar(QFrame):
             self.project_thumb.setPixmap(project_thumbnail(project, 190, 96))
             self.project_thumb.setStyleSheet("background: transparent;")
         self.current_project = project
-        for k in ("tasks", "sheet", "playlists", "tools"):
+        for k in ("tasks", "sheet"):
             self.buttons[k].setEnabled(on)
         # with a current project the card above is the way to other projects
         self.buttons["projects"].setVisible(not on)
@@ -368,11 +370,38 @@ class IconButton(QPushButton):
         self.setIconSize(QSize(18, 18))
 
     def set_badge(self, n):
+        self._count = n
         self.badge.setText(str(n) if n < 100 else "99+")
         self.badge.adjustSize()
-        self.badge.setFixedWidth(max(16, self.badge.sizeHint().width()))
-        self.badge.move(self.width() - self.badge.width() + 2, -2)
-        self.badge.setVisible(bool(n))
+        self.badge.setFixedWidth(max(16, self.badge.sizeHint().width() + 2))
+        self._place_badge()
+
+    def _place_badge(self):
+        """The badge overlaps the button's top-right edge. A child is clipped to the button, so
+        it lives on the button's parent (the top bar), kept in step on move / resize / show."""
+        parent = self.parentWidget()
+        if parent is not None and self.badge.parentWidget() is not parent:
+            self.badge.setParent(parent)
+        g = self.geometry()
+        self.badge.move(g.right() - self.badge.width() + 5, g.top() - 3)
+        self.badge.setVisible(bool(getattr(self, "_count", 0)) and self.isVisible())
+        self.badge.raise_()
+
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        self._place_badge()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_badge()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._place_badge()
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        self.badge.hide()
 
 
 class AppShell(QWidget):

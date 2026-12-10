@@ -1,6 +1,7 @@
 # Python
 __pycache__/
-*.py[cod]
+# (not .pyd: compiled modules in vendor/ must be committed)
+*.py[co]
 
 # Pipeline temp / lock files
 *.tmp
@@ -11,3 +12,6 @@ __pycache__/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Studio-specific preset (see studio_root.txt.example)
+studio_root.txt

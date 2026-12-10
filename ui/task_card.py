@@ -9,6 +9,45 @@ from ui import theme
 CARD_W = 280
 
 
+def entity_folder(task):
+    """The asset / shot folder that holds a task's department folders:
+    .../Assets/Props/Crate/Model/_wip -> .../Assets/Props/Crate,  .../Shots/SH010/Anim -> .../Shots/SH010."""
+    path = os.path.normpath(task.get("path") or "")
+    parts = path.split(os.sep)
+    for cat, depth in (("Assets", 3), ("Shots", 2)):
+        if cat in parts:
+            i = len(parts) - 1 - parts[::-1].index(cat)
+            if len(parts) >= i + depth:
+                return os.sep.join(parts[:i + depth])
+    return os.path.dirname(path)
+
+
+def reveal(folder, select=None):
+    """Open a folder in Explorer (Finder), highlighting `select` when it's given and exists."""
+    import subprocess, sys
+    if select and os.path.exists(select):
+        if os.name == "nt":
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(select)])
+            return
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", select])
+            return
+        folder = os.path.dirname(select)
+    if not folder:
+        return
+    os.makedirs(folder, exist_ok=True)
+    if os.name == "nt":
+        os.startfile(folder)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder])
+
+
+def reveal_task(task):
+    """Reveal a task's work folder, with its latest work file selected."""
+    _v, latest = get_latest_version(task.get("path", ""))
+    reveal(task.get("path", ""), latest)
+
+
 class TaskCard(QFrame):
     """Graphite task card: thumbnail with the entity name, one row per task (type ·
     version · status pill), then Continue / Status ▾ / … (design canvas: My Tasks)."""
@@ -17,6 +56,7 @@ class TaskCard(QFrame):
     continue_work_requested = Signal(dict)
     modify_requested = Signal(str)
     status_change_requested = Signal(dict, str)   # task, new status
+    assign_requested = Signal(list, str)          # task ids, username ("" = unassigned)
 
     def __init__(self, task_data, is_admin=False, show_thumbs=True):
         super().__init__()
@@ -200,18 +240,26 @@ class TaskCard(QFrame):
         menu = QMenu(self)
 
         if self.is_admin:
+            self._add_assign_menu(menu)
             modify_action = QAction("Edit tasks…", self)
             modify_action.triggered.connect(lambda: self.modify_requested.emit(self.task_data["id"]))
             menu.addAction(modify_action)
             menu.addSeparator()
 
-        reveal_action = QAction("Reveal in Explorer", self)
-        folder = self.task_data.get("all_task_objs", [{}])[0].get("path")
-        if folder:
-            def make_reveal(f=folder):
-                return lambda: os.startfile(f)
-            reveal_action.triggered.connect(make_reveal())
-            menu.addAction(reveal_action)
+        # Reveal: the asset / shot folder (its department folders inside), or one task's folder
+        tasks_all = [t for t in self.task_data.get("all_task_objs", []) if t.get("path")]
+        if tasks_all:
+            ent = entity_folder(tasks_all[0])
+            menu.addAction("Reveal in Explorer").triggered.connect(lambda _=False, f=ent: reveal(f))
+            if len(tasks_all) == 1:
+                t = tasks_all[0]
+                menu.addAction(f"Reveal {t.get('type', 'Task')} Folder").triggered.connect(
+                    lambda _=False, t=t: reveal_task(t))
+            else:
+                sub = QMenu("Reveal Task Folder", menu)
+                for t in tasks_all:
+                    sub.addAction(t.get("type", "Task")).triggered.connect(lambda _=False, t=t: reveal_task(t))
+                menu.addMenu(sub)
 
         # Review: open the task's review history in Muffin Review, or submit media to it.
         tasks = [t for t in self.task_data.get("all_task_objs", []) if t.get("path")]
@@ -234,6 +282,36 @@ class TaskCard(QFrame):
 
         if not menu.isEmpty():
             menu.exec(self.mapToGlobal(pos))
+
+    def _add_assign_menu(self, menu):
+        """Assign to ▸ artist — one task straight away, several: per task type or all of them."""
+        from ui.assign_menu import fill_assign_menu
+        tasks = [t for t in self.task_data.get("all_task_objs", []) if t.get("id")]
+        people = getattr(self, "people", None) or []
+        if not tasks or not people:
+            return
+
+        def submenu(parent, title):
+            # parented QMenu: a bare addMenu("…") result is garbage-collected once this
+            # function returns, leaving an empty submenu when the menu opens
+            m = QMenu(title, parent)
+            parent.addMenu(m)
+            return m
+        top = submenu(menu, "Assign to")
+        if len(tasks) == 1:
+            t = tasks[0]
+            fill_assign_menu(top, people, t.get("assigned_to") or "",
+                             lambda name, t=t: self.assign_requested.emit([t["id"]], name))
+            return
+        everyone = {t.get("assigned_to") or "" for t in tasks}
+        fill_assign_menu(submenu(top, f"All {len(tasks)} tasks"), people,
+                         everyone.pop() if len(everyone) == 1 else None,
+                         lambda name: self.assign_requested.emit([t["id"] for t in tasks], name))
+        top.addSeparator()
+        for t in tasks:
+            sub = submenu(top, f"{t.get('type', 'Task')}    ({t.get('assigned_to') or 'unassigned'})")
+            fill_assign_menu(sub, people, t.get("assigned_to") or "",
+                             lambda name, t=t: self.assign_requested.emit([t["id"]], name))
 
     def _submit_review(self, project_path, task):
         """Same dialog the DCC panels use (no playblast here — that needs the DCC)."""

@@ -23,6 +23,12 @@ class ProjectRootDialog(QDialog):
         root_row.addWidget(root_btn)
         root_form.addRow("Default Root:", root_row)
         layout.addLayout(root_form)
+        note = QLabel("This is the shared studio folder: every PC should point at the same folder on the "
+                      "NAS. Users, teams and the project list live inside it (users in the hidden "
+                      "'.muffin_studio' folder), so they're the same on every machine.")
+        note.setWordWrap(True)
+        note.setProperty("role", "muted")
+        layout.addWidget(note)
 
         layout.addStretch()
 
@@ -37,10 +43,7 @@ class ProjectRootDialog(QDialog):
         if p: self.root_edit.setText(p)
 
     def save(self):
-        settings = self.auth.settings.copy()
-        settings["project_root"] = self.root_edit.text()
-        self.auth.settings = settings
-        self.auth.save_settings(settings.get("last_user", ""), settings.get("last_pass", ""), settings.get("remember", False))
+        self.auth.set_project_root(self.root_edit.text().strip())   # also switches to that folder's users
         self.accept()
 
 class DCCPathsDialog(QDialog):
@@ -60,7 +63,7 @@ class DCCPathsDialog(QDialog):
         layout.addWidget(QLabel("DCC EXECUTABLES"))
         dcc_form = QFormLayout()
         self.edits = {}
-        for dcc in ["Maya", "Blender", "Houdini", "Nuke"]:
+        for dcc in ["Maya", "Blender", "Houdini", "Nuke", "Painter"]:
             row = QHBoxLayout()
             edit = QLineEdit(self.paths.get(dcc, ""))
             self.edits[dcc] = edit

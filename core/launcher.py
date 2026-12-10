@@ -1,4 +1,5 @@
 ﻿import os
+import json
 import subprocess
 import shutil
 import sys
@@ -177,6 +178,9 @@ def resolve_executable_path(dcc_name, path):
             import glob as _glob
             exes = sorted(_glob.glob(os.path.join(path, "Nuke*.exe")))
             if exes: return exes[-1]
+        elif dcc_name == "Painter":
+            exe = os.path.join(path, "Adobe Substance 3D Painter.exe")
+            if os.path.exists(exe): return exe
             
     return path
 
@@ -208,6 +212,20 @@ def launch_dcc(dcc_name, exe_path, task_obj, registry_path, user=""):
     env["CGP_IN_DCC_LAUNCH"] = "1" # Mark that we are launching from the hub
     if user:
         env["CGP_USER"] = str(user)
+
+    # The project's OCIO config for every DCC (core/ocio.py). Leaves the user's own $OCIO
+    # alone when the project doesn't name one.
+    try:
+        import json as _json   # (launch_dcc imports json locally further down)
+        from . import ocio as _ocio
+        with open(registry_path, "r") as f:
+            _reg = _json.load(f)
+        _ocio_path = _ocio.resolve(_reg.get("ocio_config"), os.path.dirname(registry_path))
+        if _ocio_path:
+            env["OCIO"] = _ocio_path
+            env["CGP_OCIO"] = _ocio_path
+    except Exception as e:
+        print(f"MuffinPipeline: OCIO config not applied: {e}")
 
     # App Path
     app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -462,7 +480,31 @@ def launch_dcc(dcc_name, exe_path, task_obj, registry_path, user=""):
             subprocess.Popen(cmd, env=env, shell=use_shell)
             return True, None
 
-        # 5. Handle Generic/Other DCCs
+        # 5. Substance Painter: the plugin comes from core/dcc/painter via
+        #    SUBSTANCE_PAINTER_PLUGINS_PATH (no install needed when launched from the hub).
+        if dcc_name == "Painter":
+            plug_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dcc", "painter")
+            path_sep = ";" if platform.system() == "Windows" else ":"
+            env["SUBSTANCE_PAINTER_PLUGINS_PATH"] = plug_root + (
+                path_sep + env["SUBSTANCE_PAINTER_PLUGINS_PATH"] if env.get("SUBSTANCE_PAINTER_PLUGINS_PATH") else "")
+            spp = latest_file if latest_file and latest_file.lower().endswith(".spp") else None
+            cmd = [exe_path]
+            if spp:
+                cmd.append(os.path.join(task_folder, spp))
+            else:
+                # New texture task: the plugin creates the project from the asset's latest
+                # published model and saves it as v001 in the task folder.
+                from .assets import find_model_publish
+                v001 = build_work_filename(task_obj.get("name", "entity"), task_obj.get("sub_category", ""),
+                                           task_obj.get("type", ""), 1, ".spp")
+                os.makedirs(task_folder, exist_ok=True)
+                env["CGP_NEW_PAINTER_PROJECT"] = os.path.normpath(os.path.join(task_folder, v001))
+                mesh = find_model_publish(os.path.dirname(registry_path), task_obj)
+                env["CGP_PAINTER_MESH"] = mesh or ""
+            subprocess.Popen(cmd, env=env, shell=use_shell)
+            return True, None
+
+        # 6. Handle Generic/Other DCCs
         else:
             if latest_file:
                 full_latest_path = os.path.join(task_folder, latest_file)

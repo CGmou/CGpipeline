@@ -183,6 +183,18 @@ def _load_plugins():
 
 
 def _apply_color_management():
+    project_ocio = os.environ.get("CGP_OCIO", "")
+    if project_ocio:
+        # The project names an OCIO config (core/ocio.py). Maya doesn't pick $OCIO up on its own
+        # in every setup, so point the colour-management prefs at it explicitly.
+        try:
+            cmds.colorManagementPrefs(edit=True, cmEnabled=True)
+            cmds.colorManagementPrefs(edit=True, configFilePath=project_ocio.replace("\\", "/"))
+            cmds.colorManagementPrefs(edit=True, cmConfigFileEnabled=True)
+            print(f"MuffinPipeline: OCIO config -> {project_ocio}")
+            return
+        except Exception as e:
+            print(f"MuffinPipeline Warning: project OCIO config not applied ({e})")
     if not STATE.reg_path or not os.path.exists(STATE.reg_path):
         return
     try:

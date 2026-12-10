@@ -143,9 +143,10 @@ class ProjectCard(QFrame):
 
         # software / plug-in versions the project is locked to (Houdini 22.0.508, MtoA 5.5.5.2 …)
         software = self.project_data.get("software") or {}
-        from core.autodetect import SOFTWARE_KEYS
+        from core.autodetect import SOFTWARE_KEYS, RETIRED_KEYS
         items = [(k, software[k]) for k in SOFTWARE_KEYS if software.get(k)] + \
-                [(k, v) for k, v in software.items() if v and k not in SOFTWARE_KEYS]
+                [(k, v) for k, v in software.items()
+                 if v and k not in SOFTWARE_KEYS and k not in RETIRED_KEYS]
         sw = QLabel()
         sw.setWordWrap(True)
         sw.setTextFormat(Qt.RichText)
@@ -193,6 +194,9 @@ class ProjectCard(QFrame):
 
     def update_thumbnail(self):
         thumb_path = self.project_data.get("thumbnail", "")
+        if not (thumb_path and os.path.exists(thumb_path)):
+            from core.utils import get_placeholder_thumbnail
+            thumb_path = get_placeholder_thumbnail()   # no thumbnail picked: the grey checker
         if thumb_path and os.path.exists(thumb_path):
             pm = QPixmap(thumb_path)
             if not pm.isNull():
@@ -352,15 +356,13 @@ class ProjectHubView(QWidget):
     def on_set_root(self):
         root = QFileDialog.getExistingDirectory(self, "Select Project Root folder (contains project_index.json)")
         if root:
-            root = os.path.normpath(root)
-            self.auth.settings["project_root"] = root
-            self.auth.save_settings(self.auth.current_user["username"], "", self.auth.settings.get("remember", False))
+            self.auth.set_project_root(os.path.normpath(root))   # also switches to that folder's users
             self.refresh()
 
     def show_user_menu(self):
         menu = QMenu(self)
         logout_action = QAction("Log out", self)
-        logout_action.triggered.connect(lambda: self.window().show_login())
+        logout_action.triggered.connect(lambda: self.window().on_logout())
         menu.addAction(logout_action)
         menu.exec(self.mapToGlobal(self.rect().topRight()))
 
@@ -554,6 +556,79 @@ class ProjectHubView(QWidget):
             color_combo.setCurrentText(project_data.get("color_management", "ACES 1.3"))
         layout.addRow("Color Management:", color_combo)
 
+        # OCIO config handed to every DCC as $OCIO at launch (core/ocio.py)
+        from core import ocio as _ocio
+        ocio_row = QHBoxLayout()
+        ocio_combo = QComboBox()
+        ocio_combo.setEditable(True)
+        ocio_combo.lineEdit().setPlaceholderText("None: each DCC uses its own default")
+        ocio_combo.addItem("", "")
+        for path, label in _ocio.detect_configs():
+            ocio_combo.addItem(f"{label}   ({path})" if not path.startswith("ocio://") else label, path)
+        current_ocio = (project_data or {}).get("ocio_config", "")
+        idx = ocio_combo.findData(current_ocio) if current_ocio else 0
+        if idx >= 0:
+            ocio_combo.setCurrentIndex(idx)
+        else:
+            ocio_combo.setEditText(current_ocio)
+        ocio_combo.setToolTip("Every DCC opened for this project gets OCIO set to this config, so Maya, "
+                              "Houdini, Blender, Nuke and Painter show colour the same way.\n"
+                              "Best: a .ocio on the NAS. $PROJECT means the project folder.")
+        ocio_row.addWidget(ocio_combo, 1)
+        ocio_browse = QPushButton("Browse…")
+
+        def pick_ocio():
+            p, _ = QFileDialog.getOpenFileName(dialog, "OCIO config", "", "OCIO config (*.ocio)")
+            if p:
+                ocio_combo.setEditText(os.path.normpath(p))
+        ocio_browse.clicked.connect(pick_ocio)
+        ocio_row.addWidget(ocio_browse)
+        layout.addRow("OCIO config:", ocio_row)
+
+        def ocio_value():
+            i = ocio_combo.currentIndex()
+            text = ocio_combo.currentText().strip()
+            if i >= 0 and ocio_combo.itemText(i) == text:
+                return ocio_combo.itemData(i) or ""
+            return text
+
+        ocio_info = QLabel("")
+        ocio_info.setWordWrap(True)
+        ocio_info.setTextFormat(Qt.RichText)
+        layout.addRow("", ocio_info)
+        ocio_copy = QCheckBox("Copy the config into the project folder (every PC then reads the same file on the NAS)")
+        ocio_copy.setChecked(True)
+        layout.addRow("", ocio_copy)
+
+        def update_ocio_info(*_):
+            """Which DCCs can read the config: a DCC only loads configs up to its OCIO version."""
+            val = ocio_value()
+            proj_path = (project_data or {}).get("path", "")
+            ocio_copy.setVisible(bool(val) and not val.startswith("ocio://") and "$PROJECT" not in val)
+            if not val:
+                ocio_info.setText("")
+                return
+            if val.startswith("ocio://"):
+                ocio_info.setText(f"<span style='color:{theme.AMBER}'>Built-in configs differ between OCIO "
+                                  f"versions: Maya / Nuke (OCIO 2.4) and Houdini / Blender / Painter (OCIO 2.5) would "
+                                  f"each get a different one. Prefer a .ocio file.</span>")
+                return
+            cfg = _ocio.config_version(val, proj_path)
+            bad = _ocio.incompatible(val, proj_path, self.auth.dcc_paths)
+            if bad:
+                names = ", ".join(f"{d} (OCIO {lib})" for d, lib, _c in bad)
+                ocio_info.setText(f"<span style='color:#FF9A80'>This is an OCIO {cfg} config: {names} can't read it "
+                                  f"and would fall back to their own default. Pick a config made for OCIO "
+                                  f"{min(lib for _d, lib, _c in bad)}, e.g. Painter's aces_2.0 "
+                                  f"(cg-config ACES 2.0, OCIO 2.4).</span>")
+            elif cfg:
+                ocio_info.setText(f"<span style='color:{theme.GREEN}'>OCIO {cfg} config: every DCC on this PC can "
+                                  f"read it.</span>")
+            else:
+                ocio_info.setText("")
+        ocio_combo.currentTextChanged.connect(update_ocio_info)
+        update_ocio_info()
+
         # Renderers used by the project: one row per DCC group, a checkbox per renderer.
         from core.constants import RENDERER_GROUPS
         current_renderers = set(project_data.get("renderers", [])) if project_data else set()
@@ -646,6 +721,13 @@ class ProjectHubView(QWidget):
             renderers_val = [cb.text() for cb in renderer_boxes if cb.isChecked()]
             software_val = {k: cb.currentText().strip() for k, cb in sw_edits.items() if cb.currentText().strip()}
             policy_val = "block" if block_cb.isChecked() else "warn"
+            ocio_val = ocio_value()
+            if project_data and ocio_copy.isVisible() and ocio_copy.isChecked():
+                ocio_val = _ocio.copy_into_project(ocio_val, project_data["path"])
+            ok_ocio, ocio_msg = _ocio.check(ocio_val, (project_data or {}).get("path", ""))
+            if not ok_ocio and QMessageBox.question(dialog, "OCIO config", ocio_msg + "\n\nSave it anyway?") \
+                    != QMessageBox.Yes:
+                return
 
             if project_data:
                 self.hub.update_project(project_data["id"],
@@ -655,7 +737,8 @@ class ProjectHubView(QWidget):
                     color_management=color_val,
                     renderers=renderers_val,
                     software=software_val,
-                    version_policy=policy_val
+                    version_policy=policy_val,
+                    ocio_config=ocio_val
                 )
             else:
                 root = self.auth.settings.get("project_root")
@@ -663,7 +746,10 @@ class ProjectHubView(QWidget):
                     created = self.hub.create_project(name_edit.text(), root, thumbnail=thumb_path[0], fps=fps_val,
                                                       color_management=color_val, renderers=renderers_val)
                     if created:
-                        self.hub.update_project(created["id"], software=software_val, version_policy=policy_val)
+                        if ocio_copy.isVisible() and ocio_copy.isChecked():
+                            ocio_val = _ocio.copy_into_project(ocio_val, created["path"])
+                        self.hub.update_project(created["id"], software=software_val, version_policy=policy_val,
+                                                ocio_config=ocio_val)
                 else:
                     return # Should not happen with new validation
             dialog.accept()

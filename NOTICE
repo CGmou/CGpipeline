@@ -13,3 +13,8 @@ This product bundles the following third-party material:
   Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
   Licensed under the SIL Open Font License, Version 1.1
   (resources/fonts/Inter-LICENSE.txt)
+
+  Python packages in vendor/ (Qt for Python / PySide6 and shiboken6 under
+  LGPL-3.0; numpy, OpenCV, OpenImageIO, gazu, requests and their dependencies),
+  each under its own license, included in its *.dist-info folder.
+  The full list is in vendor/README.md.
