@@ -177,6 +177,45 @@ class AddShotsDialog(QDialog):
 
 
 # =====================================================================================
+class ResolveDialog(QDialog):
+    """Timeline name and which Resolve project to put it in."""
+
+    def __init__(self, playlist_name, project_name, n, parent=None):
+        super().__init__(parent)
+        from datetime import date
+        from PySide6.QtWidgets import QRadioButton, QFormLayout
+        self.setWindowTitle("Send to DaVinci Resolve")
+        self.setMinimumWidth(460)
+        lay = QVBoxLayout(self)
+        lay.addWidget(theme.label(f"Builds a timeline from the {n} shot{'s' if n != 1 else ''} of this playlist, in "
+                                  f"this order, with the versions shown here. Resolve must be running.", "muted"))
+        form = QFormLayout()
+        self.tl_edit = QLineEdit(f"{playlist_name} {date.today().strftime('%Y%m%d')}")
+        form.addRow("Timeline:", self.tl_edit)
+        lay.addLayout(form)
+        self.use_current = QRadioButton("Put it in the project open in Resolve")
+        self.use_named = QRadioButton("Put it in this Resolve project (created if needed):")
+        self.use_current.setChecked(True)
+        self.proj_edit = QLineEdit(f"MuffinPipeline - {project_name}" if project_name else "MuffinPipeline")
+        self.proj_edit.setEnabled(False)
+        self.use_named.toggled.connect(self.proj_edit.setEnabled)
+        for w in (self.use_current, self.use_named, self.proj_edit):
+            lay.addWidget(w)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Send to Resolve")
+        bb.button(QDialogButtonBox.Ok).setProperty("variant", "primary")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def timeline_name(self):
+        return self.tl_edit.text().strip() or "MuffinPipeline"
+
+    def project_name(self):
+        return self.proj_edit.text().strip() if self.use_named.isChecked() else None
+
+
+# =====================================================================================
 class Segment:
     def __init__(self, entry, task, rev_entry, src, start):
         self.entry, self.task, self.rev_entry, self.src, self.start = entry, task, rev_entry, src, start
@@ -270,6 +309,11 @@ class PlaylistWindow(QMainWindow):
         self.summary = QLabel("")
         self.summary.setStyleSheet(f"color: {theme.TEXT2};")
         tl.addWidget(self.summary)
+        self.resolve_btn = theme.button("Send to Resolve", "secondary")
+        self.resolve_btn.setToolTip("Build a DaVinci Resolve timeline from this playlist, in this order, with the "
+                                    "versions shown here: for the final edit / delivery")
+        self.resolve_btn.clicked.connect(self.send_to_resolve)
+        tl.addWidget(self.resolve_btn, 0, Qt.AlignBottom)
         outer.addWidget(top)
 
         split = QSplitter(Qt.Horizontal)
@@ -1091,6 +1135,50 @@ class PlaylistWindow(QMainWindow):
                               "strokes": RP._ser(strokes), "in_store": True, "key": key})
         self.viewer.img_a, self.viewer.strokes, self.viewer.posted_strokes = keep
         return saved
+
+    # ------------------------------------------------------------------ DaVinci Resolve
+    def send_to_resolve(self):
+        """Playlist -> Resolve timeline (same order, the versions playing here)."""
+        from core import resolve
+        shots = [{"name": s.task.get("name", ""), "task": s.task.get("type", ""),
+                  "version": reviews.vlabel(s.rev) if s.rev else "", "item": s.src.item}
+                 for s in self.segments if s.src is not None]
+        if not shots:
+            QMessageBox.information(self, "Send to Resolve", "This playlist has no playable shots yet.")
+            return
+        if not resolve.available():
+            QMessageBox.warning(self, "Send to Resolve", "DaVinci Resolve doesn't seem to be installed on this PC.")
+            return
+        dlg = ResolveDialog(self.playlist.get("name", "Playlist") if self.playlist else "Playlist",
+                            self.project.get("name", ""), len(shots), self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self.pause()
+        from PySide6.QtWidgets import QApplication
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            res = resolve.send_shots(shots, dlg.timeline_name(), project_name=dlg.project_name(),
+                                     fps=self.fps_spin.value())
+        except resolve.ResolveError as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Send to Resolve", str(e))
+            return
+        except Exception as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Send to Resolve", f"Resolve reported an error:\n{e}")
+            return
+        QApplication.restoreOverrideCursor()
+        msg = (f"Timeline '{res['timeline']}' created in the Resolve project '{res['project']}' "
+               f"with {res['clips']} shot{'s' if res['clips'] != 1 else ''}.")
+        if res["missing"]:
+            msg += f"\n\nNot sent (media missing): {', '.join(res['missing'])}"
+        QMessageBox.information(self, "Send to Resolve", msg)
+        try:
+            from core import activity
+            activity.log_event(self.project_path, "delivery", _user(), None, target="resolve",
+                               timeline=res["timeline"], shots=res["clips"])
+        except Exception:
+            pass
 
     def open_in_review(self):
         seg = self._seg_at(self.g)

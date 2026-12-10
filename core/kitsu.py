@@ -195,12 +195,14 @@ class KitsuManager:
             return False, f"Could not delete it on Kitsu: {msg}"
 
     def disconnect(self):
-        """Log out and clear connection state."""
-        try:
-            import gazu
-            gazu.log_out()
-        except Exception:
-            pass
+        """Log out and clear connection state. Not connected: nothing to do — and no need to
+        import gazu, which costs most of a second at every hub start."""
+        if self.connected:
+            try:
+                import gazu
+                gazu.log_out()
+            except Exception:
+                pass
         self.connected = False
         self.user_name = ""
 

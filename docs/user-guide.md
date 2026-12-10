@@ -23,9 +23,7 @@ The left sidebar is the whole app:
 | **Current project card** | The open project, with its thumbnail. Click it to switch projects, or choose *All projects…* |
 | **My Tasks** | Your tasks as cards, split into Assets and Shots |
 | **Project Sheet** | Every task in the project as a table, with status, priority, artist and frame range |
-| **Review** | Tasks Waiting For Approval across your projects (the count is shown) |
-| **Playlists** | Shots played back to back |
-| **Production** | Asset Library, Farm Jobs, Import Edit, Delivery |
+| **Review** | One window with two tabs: **To review** (tasks Waiting For Approval across your projects, with the count shown) and **Playlists** (shots back to back) |
 | **Studio Status** | Activity, workload and disk use (supervisors, leads, PMs, coordinators) |
 | **Settings** | Appearance (dark / light) for everyone; studio settings for admins |
 
@@ -42,7 +40,9 @@ Each card shows the shot or asset, the task type, your latest version, and a sta
   yet asks which DCC to start in and creates v001 for you.
 - **Status ▾** changes the status. Artists can set Todo, Work In Progress and Waiting For
   Approval; reviewers and managers can set any status.
-- **…** opens the folder, edits the task (managers), and more.
+- **…** (or right-click the card): **Reveal in Explorer** opens the asset or shot folder, with
+  every department folder inside. **Reveal Task Folder** goes straight to one task's work
+  folder. Also edits the task (managers), and more.
 
 Cards waiting for your review get a blue edge. Artists only see the Assets or Shots section
 they actually have tasks in.
@@ -144,8 +144,9 @@ direction, lighting or colour jumps, timing.
 
 Shortcuts: **Space** play · **←/→** step · **↑/↓** previous/next shot · **D** draw · **F** fit.
 
-Playlists are saved in the project, so everyone sees the same ones. **Production › Import
-Edit** can create one in cut order automatically.
+Playlists are saved in the project, so everyone sees the same ones. **Send to Resolve**
+builds a DaVinci Resolve timeline from the playlist for the final edit (see
+[Production tools](production-tools.md#davinci-resolve)).
 
 ## Notifications
 

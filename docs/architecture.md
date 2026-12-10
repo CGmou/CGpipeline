@@ -6,6 +6,8 @@ For developers working on MuffinPipeline.
 
 ```
 main.py                     hub window: sign-in, sidebar shell, navigation, per-user mode
+vendor_path.py              puts the bundled packages (vendor/<platform>-py<ver>/) first on sys.path
+vendor/                     Python packages for the hub (Windows + Python 3.12); see vendor/README.md
 run_windows.bat             starts main.py
 install_*.py                one-time DCC installers (Maya, Houdini, Nuke, Blender)
 requirements.txt
@@ -18,7 +20,7 @@ core/                       no-UI logic; most modules are importable inside DCCs
   constants.py              statuses, roles (can_review, can_manage, can_comment), task types, renderers
   folder_template.py        Assets/ and Shots/ folder layouts
   launcher.py               open a DCC on a task (env vars, new-file templates, live-session reuse)
-  autodetect.py             find DCC installs and plug-in versions (MtoA/Arnold, RenderMan, HtoA…)
+  autodetect.py             find DCC installs and plug-in versions (MtoA, RenderMan, HtoA…)
   versioncheck.py           compare a launch with the project's pinned software
   review.py / reviews.py    media discovery; per-task review history, drawings, Kitsu push, movie encode
   playlists.py              review playlists
@@ -55,12 +57,22 @@ drive.
 
 | File | |
 |---|---|
-| `users.json` | Accounts, roles, teams, assigned projects (plain text) |
-| `settings.json` | Project root, DCC paths, Kitsu login, last user, per-user dark/light, last project per user |
+| `settings.json` | Project root (studio folder), DCC paths, Kitsu login, last user, per-user dark/light, last project per user |
+| `users.json` | Accounts used only while no studio folder is set; copied to the studio folder the first time one is chosen |
 | `notifications_read_*.json` | Read/unread state per user |
 
-**Project root:** `project_index.json` lists the projects: id, name, path, fps, colour,
-renderers, software, version policy, Kitsu link.
+**Project root (the studio folder, shared by every PC):**
+
+| File | |
+|---|---|
+| `project_index.json` | The projects: id, name, path, fps, colour, renderers, software, version policy, Kitsu link |
+| `.muffin_studio/users.json` | Accounts, roles, teams, assigned projects (plain text; hidden folder) |
+| `.muffin_studio/studio.json` | Studio-wide settings (team list) |
+
+`AuthManager` (`core/auth.py`) picks the shared users when the project root is reachable.
+Every change to a user locks the file, re-reads it and writes it in one step, so two admins
+on two PCs don't overwrite each other. The project root can be preset for new PCs with
+`MUFFIN_PROJECT_ROOT` or a `studio_root.txt` next to `main.py`.
 
 **Per project:** `<project>/`
 
@@ -111,6 +123,10 @@ renderers, software, version policy, Kitsu link.
 - **Never break the artist's action.** Activity logging, versioning, Kitsu pushes and checks
   that crash catch the error and continue. A crashing check becomes a warning, not a blocked
   publish.
+- **Bundled packages:** the hub's packages live in `vendor/win64-py312/`, installed with
+  `pip install --target` and PySide6 trimmed. Change versions in `vendor_path.PACKAGES` and
+  run `python vendor_path.py --rebuild`. `vendor_path.activate()` never runs inside a DCC.
+  `.gitattributes` keeps git from changing line endings in `vendor/`.
 - **Files:** some modules are UTF-8 with a BOM. Keep encodings and line endings as they are
   when editing.
 

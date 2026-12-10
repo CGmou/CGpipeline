@@ -7,15 +7,23 @@ This guide takes you from a fresh clone to an artist opening their first task.
 ```powershell
 git clone https://github.com/CGmou/CGpipeline.git
 cd CGpipeline
+```
+
+**On Windows with Python 3.12, there's nothing to install.** The repo carries its Python
+packages in [`vendor/`](../vendor/README.md): PySide6, numpy, OpenCV, OpenImageIO for EXR
+review, and gazu for Kitsu. `main.py` uses them automatically, and `git pull` updates them
+along with the code.
+
+On another OS or Python version, install them with pip instead:
+
+```powershell
 pip install -r requirements.txt
 ```
 
-Optional extras:
+Optional extras (not bundled):
 
 | Install | Enables |
 |---|---|
-| `pip install OpenImageIO` (or `OpenEXR`) | Fast, accurate EXR playback in the review player |
-| `pip install gazu` | Kitsu (CGWire) sign-in and sync |
 | `pip install opentimelineio` | Importing `.otio` and FCP XML edits (EDL works without it) |
 | [ffmpeg](https://ffmpeg.org/) on `PATH` | Review movies from playblasts, burn-ins, ProRes/H.264 delivery, Kitsu previews |
 
@@ -25,23 +33,33 @@ Start the hub:
 python main.py
 ```
 
-On Windows you can also double-click `run_windows.bat`. Only one copy of the hub runs per
-machine; starting it again brings the open window to the front.
+On Windows, double-click **`MuffinPipeline.pyw`**: it starts the hub with **no console
+window**. Pin a shortcut to it on the taskbar or Start menu. `run_windows.bat` does the same,
+with a brief console flash. Without a console, output and errors go to
+`Documents\muffinpipeline_system\hub.log`, together with how long each start took.
 
-## 2. First sign-in
+Only one copy of the hub runs per machine; starting it again brings the open window to the
+front.
 
-A new install creates two accounts:
+**Keep me signed in** signs you in automatically on the next start, until you **log out**.
+Logging out ends it, so the next start shows the sign-in screen with your username filled in.
 
-| User | Password | Role |
-|---|---|---|
-| `admin` | `123` | admin |
-| `artist` | `123` | artist |
+## 2. First run: set up this PC
 
-**Change both passwords right away** (sidebar › **Users & Teams**), or delete the `artist`
-account.
+The first time the hub runs on a PC, it asks where projects and accounts should live:
 
-Accounts and per-machine settings live in `Documents/muffinpipeline_system/` on each
-machine. Passwords are stored in plain text there; see the README for the security limits.
+- **Join my studio:** your studio already uses Muffin. Pick its shared projects folder on the
+  NAS. The hub checks that a studio is there, then shows the normal sign-in.
+- **Create a new studio:** the first PC in the studio. Pick a shared folder every PC can reach,
+  then choose the **admin username and password**. You're signed in straight away. Add
+  everyone else in **Settings › Users**.
+- **Use on this PC only:** no NAS. The same as creating a studio, in a local folder
+  (`Documents\MuffinProjects` by default). You can point at a NAS folder later.
+
+A new studio has only that one admin account: there are no default passwords. PCs preset
+with `studio_root.txt` or `MUFFIN_PROJECT_ROOT` skip this screen
+([Studio setup](studio-setup.md)). Passwords are stored in plain text; see the README for the
+security limits.
 
 If your studio uses Kitsu, choose **Sign in with Kitsu** instead. The Kitsu role decides the
 pipeline role.
@@ -51,8 +69,10 @@ pipeline role.
 Open the sidebar's **Settings** menu. Only admins see these three items; every user sees
 **Appearance** (dark or light).
 
-1. **Project Root…:** the folder that holds all projects (a `project_index.json` file
-   lives there). Use a shared network drive so every machine sees the same projects.
+1. **Project Root…:** the **studio folder**, which holds all projects and the shared users
+   (`.muffin_studio\users.json`). Put it on the NAS and point every PC at the same folder. Other
+   PCs pick it on the first-run setup screen. **[Studio setup](studio-setup.md)**
+   covers NAS permissions, snapshots, and presetting it for every PC.
 2. **DCC Paths…:** the Maya, Houdini, Blender and Nuke executables on this machine. *Detect*
    fills in standard installs. A portable Blender, for example, you browse for yourself.
    Nuke also takes a licence flag (`--nukex`, `--nc` or `--indie`).
@@ -68,10 +88,14 @@ On **Projects**, click **New project**:
   hub opens.
 - **Renderers:** what the project renders with (Karma, Arnold, RenderMan…).
 - **Software:** the versions the project uses.
-  - *Detect from this PC* fills in what's installed: Houdini, Maya, Nuke, MtoA and Arnold, RenderMan…
+  - *Detect from this PC* fills in what's installed: Houdini, Maya, Nuke, MtoA, RenderMan…
   - Clear any field the project doesn't use.
   - Tick **Block launching a DCC with other versions** to make it a hard rule. Admins can still override it.
 - **Thumbnail:** shown on the project card and in the sidebar.
+
+A new project starts as an empty folder. Folders appear as you add work: the first character
+task creates `Assets/Char/<name>/<department>`, the first shot task `Shots/<shot>/<department>`.
+A project with only characters never gets empty Props, Sets or Shots folders.
 
 The project folder is created under the Project Root, with `Assets/`, `Shots/` and a
 `registry.json` that holds the project's task list.
@@ -105,8 +129,8 @@ Pick:
 
 Model, Texture, Rig and Lookdev tasks are single-frame (1001) automatically.
 
-Have an edit? **Production › Import Edit** creates all the shots from an EDL instead (see
-[Production tools](production-tools.md#import-an-edit)).
+To hand work out later, use **Assign to** on a task card, or select several tasks in the
+Project Sheet and right-click (see [Production tools](production-tools.md#assigning-tasks)).
 
 ## 7. Set up the DCCs on each machine
 
@@ -118,6 +142,7 @@ python install_maya.py      # adds a marked block to Maya's userSetup.py
 python install_houdini.py   # writes a Houdini package (muffinpipeline.json)
 python install_nuke.py      # adds a marked block to ~/.nuke/init.py
 python install_blender.py --blender "C:/path/to/blender.exe"   # installs a loader add-on
+python install_painter.py   # adds a loader to Painter's python/startup folder
 ```
 
 Each installer only edits its own marked block or file, can be run again safely, and has an

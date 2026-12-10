@@ -165,6 +165,8 @@ def _parts(event):
     what = f"{event.get('entity', '?')} · {event.get('task_type', '?')}"
     actor = event.get("actor") or ""
     kind, st, note = event.get("kind"), event.get("status"), event.get("note") or ""
+    if kind == "assigned":
+        return actor or "A supervisor", "assigned you", "#FFC06B", what, note
     if kind == "comment":
         return actor or "Someone", "commented on", "#C9CDD4", what, note
     if kind == "revision":

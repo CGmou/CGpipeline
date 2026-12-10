@@ -95,6 +95,48 @@ def detect_nuke():
     return _newest_first(out)
 
 
+def file_version(path):
+    """Windows file version of an .exe ("12.2.1"), or None."""
+    if platform.system() != "Windows" or not os.path.isfile(path):
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        ver = ctypes.windll.version
+        size = ver.GetFileVersionInfoSizeW(path, None)
+        if not size:
+            return None
+        buf = ctypes.create_string_buffer(size)
+        if not ver.GetFileVersionInfoW(path, 0, size, buf):
+            return None
+        ptr, ln = ctypes.c_void_p(), wintypes.UINT()
+        if not ver.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(ln)):
+            return None
+
+        class VSFixed(ctypes.Structure):
+            _fields_ = [(n, wintypes.DWORD) for n in ("sig", "struc", "fvms", "fvls", "pvms", "pvls", "mask",
+                                                      "flags", "os", "type", "subtype", "dms", "dls")]
+        fx = ctypes.cast(ptr, ctypes.POINTER(VSFixed)).contents
+        parts = [fx.pvms >> 16, fx.pvms & 0xFFFF, fx.pvls >> 16]
+        return ".".join(str(p) for p in parts)
+    except Exception:
+        return None
+
+
+def detect_painter():
+    """Adobe Substance 3D Painter installs, newest first."""
+    out = []
+    if platform.system() == "Windows":
+        for root in glob.glob(os.path.join(_PF, "Adobe", "Adobe Substance 3D Painter*")):
+            exe = os.path.join(root, "Adobe Substance 3D Painter.exe")
+            if os.path.isfile(exe):
+                out.append((file_version(exe) or "installed", exe))
+    elif platform.system() == "Darwin":
+        for app in glob.glob("/Applications/Adobe Substance 3D Painter*/Adobe Substance 3D Painter.app"):
+            out.append(("installed", os.path.join(app, "Contents", "MacOS", "Adobe Substance 3D Painter")))
+    return _newest_first(out)
+
+
 def detect_all():
     """{"Maya": [(version, path), …], …} — keys match the DCC Paths dialog."""
     return {
@@ -102,13 +144,16 @@ def detect_all():
         "Blender": detect_blender(),
         "Houdini": detect_houdini(),
         "Nuke": detect_nuke(),
+        "Painter": detect_painter(),
     }
 
 
 # ---- render plug-ins / versions (for the project's "Software" list) -----------------
 
-SOFTWARE_KEYS = ["Houdini", "Maya", "Blender", "Nuke", "MtoA", "Arnold", "HtoA", "KtoA",
+# MtoA only: each MtoA build ships one Arnold core, so the MtoA version pins both.
+SOFTWARE_KEYS = ["Houdini", "Maya", "Blender", "Nuke", "Painter", "MtoA", "HtoA", "KtoA",
                  "RenderMan", "Redshift"]
+RETIRED_KEYS = ("Arnold",)   # older projects may still carry these; not shown or checked
 
 
 def _define(path, name):
@@ -175,9 +220,9 @@ def detect_software():
     out["Maya"] = [v for v, _ in detect_maya()]
     out["Blender"] = [v for v, _ in detect_blender() if v != "installed"]
     out["Nuke"] = [v for v, _ in detect_nuke()]
+    out["Painter"] = [v for v, _ in detect_painter() if v != "installed"]
     mtoa = detect_mtoa()
     out["MtoA"] = [m for m, _c, _y in mtoa]
-    out["Arnold"] = [c for _m, c, _y in mtoa if c]
     pkg = _houdini_package_paths()
     out["HtoA"] = _folder_versions([os.path.join(home, "htoa*"), r"C:\htoa*", os.path.join(_PF, "htoa*"),
                                     os.path.join(_PF, "Autodesk", "Arnold", "htoa*")] + pkg, r"htoa-?([\d.]+)")

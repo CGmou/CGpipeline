@@ -1105,6 +1105,114 @@ def op_submit_review(note="", default_status=True):
         return None
 
 
+# --------------------------------------------------------------------------------------
+# Operations: Load published asset (e.g. a Blender model -> Solaris for lookdev)
+# --------------------------------------------------------------------------------------
+# Referenced as USD. Alembic goes through a SOP Import instead: Blender writes each object as
+# its own root in an .abc, and a USD reference can only bring in one root prim.
+_USD_LIKE = (".usd", ".usda", ".usdc", ".usdz")
+
+
+def _safe_prim_name(name):
+    out = "".join(c if (c.isalnum() or c == "_") else "_" for c in (name or "asset"))
+    return ("_" + out) if out[:1].isdigit() else out
+
+
+def load_asset_lop(path, asset, stage_path="/stage"):
+    """Bring a published asset into Solaris at /assets/<asset>: USD through an Asset Reference
+    LOP, Alembic / FBX / OBJ / bgeo through a SOP Import (all objects kept). The node is named
+    after the asset. Wires after the selected LOP if there is one. Returns the new node's path."""
+    stage = hou.node(stage_path) or hou.node("/").createNode("lopnet", stage_path.strip("/") or "stage")
+    fwd = path.replace("\\", "/")
+    name = _safe_prim_name(asset)
+    prim = "/assets/" + name
+    ext = os.path.splitext(path)[1].lower()
+    selected = [n for n in hou.selectedNodes() if n.parent() == stage]
+    upstream = selected[0] if selected else stage.displayNode()
+    if ext in _USD_LIKE:
+        node = stage.createNode("assetreference", name)
+        for pn, val in (("primpath", prim),
+                        ("inputsrc", "0"),              # File (not the second input)
+                        ("filepath", fwd),
+                        ("filerefprim", "automaticPrim"),   # default prim, or first root (Blender exports)
+                        ("primkind", "__automatic__")):  # Kind: Automatic (the node's own default)
+            p = node.parm(pn)
+            if p is not None:
+                try:
+                    p.set(val)
+                except Exception:
+                    pass
+    else:
+        geo = _load_asset_geo(path, asset)
+        node = stage.createNode("sopimport", name)
+        node.parm("soppath").set(geo.displayNode().path() if geo.displayNode() else geo.path())
+        node.parm("primpath").set(prim)
+        for pn, val in (("enable_pathprefix", True), ("pathprefix", prim),
+                        # Alembic paths are absolute (/Crate/Cube): prefix those too
+                        ("enable_prefixabsolutepaths", True), ("prefixabsolutepaths", True)):
+            p = node.parm(pn)
+            if p is not None:
+                p.set(val)
+    if upstream is not None and upstream != node:
+        try:
+            node.setInput(0, upstream)
+        except Exception:
+            pass
+    node.moveToGoodPosition()
+    node.setDisplayFlag(True)
+    node.setSelected(True, clear_all_selected=True)
+    _log(f"Loaded {os.path.basename(path)} into {stage.path()} at {prim}")
+    return node.path()
+
+
+def _load_asset_geo(path, asset):
+    """Classic /obj geometry node reading the published file."""
+    fwd = path.replace("\\", "/")
+    ext = os.path.splitext(path)[1].lower()
+    geo = hou.node("/obj").createNode("geo", _safe_prim_name(asset))
+    if ext in (".usd", ".usda", ".usdc", ".usdz"):
+        n = geo.createNode("usdimport")
+        n.parm("filepath1").set(fwd)
+    elif ext == ".abc":
+        n = geo.createNode("alembic")
+        n.parm("fileName").set(fwd)
+    else:
+        n = geo.createNode("file")
+        n.parm("file").set(fwd)
+    n.setDisplayFlag(True)
+    n.setRenderFlag(True)
+    geo.moveToGoodPosition()
+    return geo
+
+
+def load_asset_obj(path, asset):
+    geo = _load_asset_geo(path, asset)
+    _log(f"Loaded {os.path.basename(path)} into {geo.path()}")
+    return geo.path()
+
+
+def op_load_asset():
+    """Pick a published asset (any DCC's publish) and load it: Solaris Asset Reference, or OBJ."""
+    project = _project_root()
+    if not project:
+        _status_bar("MuffinPipeline: open a task from the hub first (no project).", hou.severityType.Warning)
+        return None
+    root = _standalone_root()
+    if root not in sys.path:
+        sys.path.append(root)
+    from core.dcc import asset_loader_qt
+
+    def on_load(path, asset, mode):
+        return load_asset_lop(path, asset) if mode == "lop" else load_asset_obj(path, asset)
+    return asset_loader_qt.show(
+        project,
+        [("lop", "Solaris: Asset Reference in /stage at /assets/<asset> (for lookdev / layout)"),
+         ("obj", "OBJ: geometry node in /obj")],
+        on_load,
+        formats=(".usd", ".usda", ".usdc", ".usdz", ".abc", ".fbx", ".obj", ".bgeo", ".sc", ".gz"),
+        parent=hou.qt.mainWindow())
+
+
 def op_scene_inventory():
     """Published files loaded in this scene, their versions, and Update buttons."""
     root = _standalone_root()
@@ -1623,6 +1731,11 @@ class CGPHoudiniPanel(QtWidgets.QWidget):
     def _build_assembly_tab(self):
         w = QtWidgets.QWidget()
         lay = QtWidgets.QVBoxLayout(w)
+        b_load = QtWidgets.QPushButton("Load Asset…")
+        b_load.setToolTip("Bring a published asset into this scene: Solaris Asset Reference (lookdev / layout) "
+                          "or /obj geometry.")
+        b_load.clicked.connect(lambda: op_load_asset())
+        lay.addWidget(b_load)
         b_refresh = QtWidgets.QPushButton("Refresh")
         b_refresh.clicked.connect(self._assembly_refresh)
         lay.addWidget(b_refresh)

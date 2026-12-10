@@ -1,5 +1,22 @@
 ﻿import sys
 import os
+import time
+_T0 = time.perf_counter()
+import vendor_path
+vendor_path.activate()   # bundled packages in vendor/ (no pip install needed); see vendor_path.py
+
+if os.name == "nt":
+    # The hub runs without a console (pythonw). Make every console program it starts —
+    # ffmpeg, the Kitsu sync, the local farm queue — run hidden too, instead of flashing a
+    # terminal. GUI programs (Maya, Houdini…) ignore this flag.
+    import subprocess as _sp
+    _popen_init = _sp.Popen.__init__
+
+    def _popen_no_console(self, *args, **kwargs):
+        if not kwargs.get("creationflags"):
+            kwargs["creationflags"] = 0x08000000   # CREATE_NO_WINDOW
+        _popen_init(self, *args, **kwargs)
+    _sp.Popen.__init__ = _popen_no_console
 import json
 import platform
 import subprocess
@@ -116,13 +133,46 @@ def ensure_single_instance(system_root):
             f.write(str(os.getpid()))
         return True
 
+def _setup_log(system_root):
+    """Without a console (pythonw) print() goes nowhere: send output and errors to
+    <system folder>/hub.log instead (kept under ~1 MB)."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        path = os.path.join(system_root, "hub.log")
+        if os.path.exists(path) and os.path.getsize(path) > 1_000_000:
+            os.replace(path, path + ".old")
+        f = open(path, "a", encoding="utf-8", buffering=1)
+        f.write(f"\n==== {time.strftime('%Y-%m-%d %H:%M:%S')} start ====\n")
+        sys.stdout = sys.stderr = f
+    except OSError:
+        pass
+
+
+def _splash(app):
+    """The Muffin icon, shown the moment Qt is up."""
+    try:
+        from PySide6.QtWidgets import QSplashScreen
+        from PySide6.QtCore import Qt
+        pm = theme.app_pixmap(150)
+        if pm.isNull():
+            return None
+        s = QSplashScreen(pm, Qt.WindowStaysOnTopHint)
+        s.show()
+        app.processEvents()
+        return s
+    except Exception:
+        return None
+
+
 class MuffinPipelineApp(QMainWindow):
     def __init__(self, system_root):
         super().__init__()
         self.system_root = system_root
         self.lock_file = os.path.join(system_root, "app.lock")
         
-        self.setWindowTitle("MuffinPipeline")
+        from core.constants import APP_VERSION
+        self.setWindowTitle(f"MuffinPipeline v{APP_VERSION}")
         self.resize(1360, 880)
         self.setMinimumSize(1024, 680)
 
@@ -199,7 +249,10 @@ class MuffinPipelineApp(QMainWindow):
         user = self.auth.current_user or {}
         from ui.review_player import set_session
         set_session(user.get("username", ""), user.get("role", ""))
-        self.notif_service.start()
+        # Scanning every project for notifications can take a moment on a NAS: do it right
+        # after the window is on screen instead of before.
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(300, self.notif_service.start)
         # Launched from a DCC: open that project's workspace.
         dcc_reg = os.environ.get("CGP_REGISTRY_PATH", "")
         in_dcc = os.environ.get("CGP_IN_DCC", "")
@@ -268,13 +321,10 @@ class MuffinPipelineApp(QMainWindow):
             sb.set_page(key)
         elif key == "review":
             self.on_open_review_queue()
-        elif key == "tools" and self.current_project:
-            self._show_tools_menu()
         elif key == "status":
             self.show_status_page()
-        elif key == "playlists" and self.current_project:
-            from ui.playlist_player import open_playlists
-            open_playlists(self.current_project, self)
+        elif key == "playlists" and self.current_project:   # Playlists is a tab of the Review window
+            self.on_open_review_queue("playlists")
         elif key == "notifications":
             self.show_notifications()
         elif key == "users":
@@ -408,8 +458,7 @@ class MuffinPipelineApp(QMainWindow):
         self._wire_sidebar()
         if on_login:
             old_login = self.login_view
-            self.login_view = LoginView(self.auth, self.kitsu)
-            self.login_view.login_success.connect(self.on_login_success)
+            self.login_view = self._new_login_view()
             self.root.addWidget(self.login_view)
             self.root.setCurrentWidget(self.login_view)
             old_login.deleteLater()
@@ -455,6 +504,7 @@ class MuffinPipelineApp(QMainWindow):
 
     def on_logout(self):
         self.auth.logout()
+        self.auth.forget_login()   # an explicit log out ends "keep me signed in"
         self._close_session_views()
         self.show_login()
 
@@ -512,11 +562,13 @@ class MuffinPipelineApp(QMainWindow):
         self.notif_dialog.raise_()
         self.notif_dialog.activateWindow()
 
-    def on_open_review_queue(self):
-        """Sidebar > Review: tasks Waiting For Approval across the user's projects."""
-        from ui.notifications_ui import open_review_queue
-        open_review_queue([p for p, _ in self.notif_service.project_list()], self,
-                          on_status_changed=self.on_task_status_changed)
+    def on_open_review_queue(self, tab="review"):
+        """Sidebar > Review: one window with "To review" (tasks Waiting For Approval across the
+        user's projects) and "Playlists" (the current project's)."""
+        from ui.review_center import open_review_center
+        open_review_center([p for p, _ in self.notif_service.project_list()],
+                           self.current_project if self.workspace_view is not None else None, self,
+                           on_status_changed=self.on_task_status_changed, tab=tab)
 
     def on_task_status_changed(self, project_path):
         """A status was changed from the notifications panel: reload the open
@@ -565,13 +617,27 @@ class MuffinPipelineApp(QMainWindow):
             self.notif_dialog.close()
             self.notif_dialog = None
         old = getattr(self, "login_view", None)
-        self.login_view = LoginView(self.auth, self.kitsu)
-        self.login_view.login_success.connect(self.on_login_success)
+        self.login_view = self._new_login_view()
         self.root.addWidget(self.login_view)
         self.root.setCurrentWidget(self.login_view)
         self._set_compact(True)
+        if self.auth.needs_setup():
+            self.resize(max(self.width(), 520), max(self.height(), 640))
         if old is not None:
             old.deleteLater()
+
+    def _new_login_view(self):
+        """Sign-in, or on the first run on this PC the setup screen (ui/setup_view.py) that
+        chooses / creates the studio folder first."""
+        if self.auth.needs_setup():
+            from ui.setup_view import SetupView
+            v = SetupView(self.auth)
+            v.joined.connect(self.show_login)
+            v.created.connect(self.on_login_success)
+            return v
+        v = LoginView(self.auth, self.kitsu)
+        v.login_success.connect(self.on_login_success)
+        return v
 
     def _set_compact(self, on):
         """Sign-in shows as a small window; the app opens at its full size."""
@@ -629,7 +695,7 @@ class MuffinPipelineApp(QMainWindow):
         self.current_project = project_data
         self.auth.save_active_project(project_data["path"])
         self._prev_ws = self.workspace_view
-        self.workspace_view = WorkspaceView(project_data["path"], self.auth)
+        self.workspace_view = WorkspaceView(project_data["path"], self.auth, project_data.get("id"))
         
         # Sync the project name from the hub (the authoritative source — project_index.json)
         # into the registry, which historically was left at the default "New Project".
@@ -653,7 +719,7 @@ class MuffinPipelineApp(QMainWindow):
             self.workspace_view.header.color_label.setText(f"[{project_data['color_management']}]")
 
         # Mirror the project's renderer list so the DCC panels can read it from the registry.
-        for key in ("software", "version_policy"):   # mirrored so the launcher / DCC panels can check them
+        for key in ("software", "version_policy", "ocio_config"):   # mirrored so the launcher / DCC panels can read them
             if key in project_data and self.workspace_view.registry.data.get(key) != project_data[key]:
                 self.workspace_view.registry.data[key] = project_data[key]
                 self.workspace_view.registry.save()
@@ -691,8 +757,10 @@ if __name__ == "__main__":
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MuffinPipeline.Hub")
         except Exception:
             pass
+    _setup_log(system_root)
     app = QApplication(sys.argv)
     theme.apply(app)   # Graphite look: fonts, palette, stylesheet (ui/theme.py)
+    splash = _splash(app)   # on screen right away while the rest loads
 
     window = MuffinPipelineApp(system_root)
     
@@ -701,5 +769,8 @@ if __name__ == "__main__":
     window.auth.save_settings(window.auth.settings.get("last_user", ""), window.auth.settings.get("last_pass", ""), window.auth.settings.get("remember", False))
     
     window.show()
+    if splash is not None:
+        splash.finish(window)
+    print(f"[muffinpipeline] window shown {time.perf_counter() - _T0:.2f}s after start")
     sys.exit(app.exec())
 

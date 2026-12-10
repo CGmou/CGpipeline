@@ -1,3 +1,5 @@
+APP_VERSION = "0.0.2"   # shown in the window title and on the sign-in screen
+
 """Shared MuffinPipeline constants.
 
 Task status vocabulary is aligned with Kitsu's default statuses so the pipeline

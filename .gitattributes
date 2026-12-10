@@ -1,0 +1,2 @@
+# Bundled third-party packages: store byte-for-byte, never convert line endings
+vendor/** -text -diff linguist-vendored

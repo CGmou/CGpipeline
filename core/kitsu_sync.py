@@ -25,6 +25,9 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
+if __name__ == "__main__":   # run as its own process: use the bundled packages (gazu) in vendor/
+    import vendor_path
+    vendor_path.activate()
 
 from core.kitsu import KitsuManager, CGP_TO_KITSU_TASK_TYPE  # noqa: E402
 # Absolute import: this file runs as a standalone script (no parent package), so the

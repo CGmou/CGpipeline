@@ -1,4 +1,6 @@
 # MuffinPipeline dependencies
+# On Windows + Python 3.12 these are already bundled in vendor/ (see vendor/README.md):
+# no install needed. Use this file on other platforms / Python versions.
 PySide6>=6.5
 numpy
 opencv-python          # review player: movies, image I/O, thumbnails

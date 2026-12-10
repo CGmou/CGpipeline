@@ -4,7 +4,7 @@ Publishing still writes the live file the pipeline has always used
 (<entity>/Publish/crate_mdl.abc, Shots/<shot>/Anim/cache/…), so existing loaders keep
 working. On top of that every publish now:
 
-  * keeps a numbered copy:   <Publish>/.versions/<stem>/<stem>_v003<ext>
+  * keeps a numbered copy:   <Publish>/.versions/<stem>_v003<ext>
   * appends to a ledger:     <Publish>/publishes.json
         {"files": {"crate_mdl.abc": [{"version": 3, "path": ".versions/...", "time",
                                       "user", "task_id", "task_type", "source", "md5"}, …]}}
@@ -88,7 +88,9 @@ def record_publish(files, user="", task=None, source=""):
                     out[live] = rows[-1]["version"]   # republished identical file: same version
                     continue
                 ver = (rows[-1]["version"] if rows else 0) + 1
-                rel = os.path.join(VERSIONS, stem, f"{stem}_v{ver:03d}{ext}")
+                # flat (.versions/<stem>_v003.ext): a sub-folder per file repeated long names
+                # (texture exports) and could pass Windows' 260-character path limit
+                rel = os.path.join(VERSIONS, f"{stem}_v{ver:03d}{ext}")
                 dest = os.path.join(pub_dir, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 shutil.copy2(live, dest)
@@ -203,6 +205,25 @@ def used_by(project_path, live_path):
     return [dict(v, task_id=k) for k, v in data.items() if rel in v.get("uses", [])]
 
 
+PAINTER_MESH_EXT = (".fbx", ".usd", ".usda", ".usdc", ".obj", ".gltf", ".glb", ".dae", ".ply")
+
+
+def find_model_publish(project_path, task, exts=PAINTER_MESH_EXT):
+    """Newest published model file of a task's asset (Assets/<cat>/<asset>/Publish), in one of
+    `exts`, preferring model publishes (…_mdl…) and FBX/USD. None if there's none."""
+    pub = os.path.join(project_path, "Assets", task.get("sub_category") or "", task.get("name") or "", "Publish")
+    if not os.path.isdir(pub):
+        return None
+    rank = {e: i for i, e in enumerate(exts)}
+    files = [f for f in os.listdir(pub) if os.path.splitext(f)[1].lower() in rank and os.path.isfile(os.path.join(pub, f))]
+    if not files:
+        return None
+    files.sort(key=lambda f: ("_mdl" not in f.lower() and "_model" not in f.lower(),
+                              rank[os.path.splitext(f)[1].lower()],
+                              -os.path.getmtime(os.path.join(pub, f))))
+    return os.path.join(pub, files[0])
+
+
 def library(project_path):
     """Every published file under Assets/*/*/Publish: [{asset, category, file, live, versions}]."""
     out = []
@@ -286,16 +307,42 @@ def _set_maya(row, new):
 _HOU_PARMS = ("file", "fileName", "filename", "filepath1", "abcfilename", "filepath", "sopoutput")
 
 
+def _inside_locked_hda(node):
+    try:
+        return node.isInsideLockedHDA()
+    except Exception:
+        return False
+
+
 def _inv_houdini():
     import hou
-    out = []
+    out, seen = [], set()
     for parm, path in hou.fileReferences():
         if parm is None or not path:
             continue
         n = parm.node()
         if n.type().category().name() in ("Driver",):
             continue   # ROP outputs are written, not loaded
+        if _inside_locked_hda(n):
+            continue   # e.g. the Reference LOP inside an Asset Reference: its own parm is listed
+        seen.add(parm.path())
         out.append((parm.path(), parm.evalAsString(), "parm"))
+    # Solaris: Reference / Sublayer LOP file paths aren't in hou.fileReferences()
+    lops = [n for n in hou.node("/").allSubChildren() if n.type().category().name() == "Lop"]
+    for n in lops:
+        if _inside_locked_hda(n):
+            continue
+        for parm in n.parms():
+            if parm.name().startswith("filepath") and parm.path() not in seen:
+                try:
+                    if parm.parmTemplate().type() != hou.parmTemplateType.String:
+                        continue
+                    value = parm.evalAsString()
+                except Exception:
+                    continue
+                if value:
+                    seen.add(parm.path())
+                    out.append((parm.path(), value, "parm"))
     return out
 
 

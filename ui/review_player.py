@@ -20,6 +20,11 @@ import threading
 from collections import OrderedDict
 from datetime import datetime
 
+if __name__ == "__main__":   # standalone: use the bundled packages in vendor/
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import vendor_path
+    vendor_path.activate()
+
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, Signal, QSize, QEvent
 from PySide6.QtGui import (QImage, QPainter, QPen, QColor, QKeySequence, QShortcut,

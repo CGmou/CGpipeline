@@ -12,6 +12,7 @@ class Dashboard(QWidget):
     start_work_requested = Signal(dict)
     continue_work_requested = Signal(dict)
     status_change_requested = Signal(dict, str)   # task, new status (from a card's Status menu)
+    assign_requested = Signal(list, str)          # task ids, username (from a card's Assign to menu)
     review_queue_requested = Signal()
     current_role = ""
 
@@ -186,6 +187,8 @@ class Dashboard(QWidget):
             card.continue_work_requested.connect(self.continue_work_requested.emit)
             card.modify_requested.connect(self.modify_requested.emit)
             card.status_change_requested.connect(self.status_change_requested.emit)
+            card.people = getattr(self, "people", [])
+            card.assign_requested.connect(self.assign_requested.emit)
             self._cards["Assets" if main_task.get("category") == "Assets" else "Shots"].append(card)
 
         a, s = len(self._cards["Assets"]), len(self._cards["Shots"])
